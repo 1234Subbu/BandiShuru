@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, ChevronsRight, Loader2 } from 'lucide-react';
+import { Check, ChevronRight, ChevronsRight, Loader2 } from 'lucide-react';
 
 interface SlideToAcceptButtonProps {
   onAccept: () => Promise<void>;
@@ -13,7 +13,8 @@ const ACCEPT_THRESHOLD = 0.85;
 
 /**
  * Interactive left-to-right slide confirmation control.
- * Springs back smoothly if released before reaching the right end.
+ * Plays idle shimmer, chevron flow, and subtle handle nudge until dragged,
+ * and springs back smoothly if released before reaching the right end.
  */
 export const SlideToAcceptButton: React.FC<SlideToAcceptButtonProps> = ({
   onAccept,
@@ -117,6 +118,7 @@ export const SlideToAcceptButton: React.FC<SlideToAcceptButtonProps> = ({
   const maxTravel = maxTravelRef.current || 1;
   const progressRatio = Math.min(1, Math.max(0, dragX / maxTravel));
   const fillWidth = dragX + HANDLE_WIDTH + TRACK_PADDING;
+  const isIdle = !disabled && !isDragging && !isSubmitting && !isApproved;
 
   return (
     <div
@@ -145,15 +147,23 @@ export const SlideToAcceptButton: React.FC<SlideToAcceptButtonProps> = ({
         }}
       />
 
-      {/* Centered Label */}
+      {/* Full-Track Idle Light Glint Sweep */}
+      {isIdle && (
+        <div
+          aria-hidden="true"
+          className="slide-track-beam absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-white/25 to-transparent pointer-events-none"
+        />
+      )}
+
+      {/* Centered Label with Shimmer Sweep & Flowing >>> Chevrons */}
       <div
-        className="absolute inset-0 flex items-center justify-center pointer-events-none px-11"
+        className="absolute inset-0 flex items-center justify-center pointer-events-none pl-12 pr-3"
         style={{
           opacity: isSubmitting || isApproved ? 1 : Math.max(0.15, 1 - progressRatio * 1.15),
           transition: isDragging ? 'none' : 'opacity 200ms ease',
         }}
       >
-        <span className="text-xs font-bold tracking-wide text-white flex items-center gap-1 whitespace-nowrap">
+        <span className="text-xs font-bold tracking-wide text-white flex items-center gap-1.5 whitespace-nowrap">
           {isApproved ? (
             <>
               <Check className="w-3.5 h-3.5" />
@@ -163,14 +173,27 @@ export const SlideToAcceptButton: React.FC<SlideToAcceptButtonProps> = ({
             'Approving Ride...'
           ) : (
             <>
-              <span>{label}</span>
-              <ChevronsRight className="w-3.5 h-3.5 text-sky-300 animate-pulse" />
+              <span className={isIdle ? 'slide-shimmer-text' : 'text-white'}>{label}</span>
+              <span className="inline-flex items-center -space-x-1.5 text-sky-300" aria-hidden="true">
+                <ChevronRight
+                  className={`w-3.5 h-3.5 ${isIdle ? 'slide-chevron-flow' : ''}`}
+                  style={isIdle ? { animationDelay: '0ms' } : undefined}
+                />
+                <ChevronRight
+                  className={`w-3.5 h-3.5 ${isIdle ? 'slide-chevron-flow' : ''}`}
+                  style={isIdle ? { animationDelay: '160ms' } : undefined}
+                />
+                <ChevronRight
+                  className={`w-3.5 h-3.5 ${isIdle ? 'slide-chevron-flow' : ''}`}
+                  style={isIdle ? { animationDelay: '320ms' } : undefined}
+                />
+              </span>
             </>
           )}
         </span>
       </div>
 
-      {/* Draggable Handle */}
+      {/* Draggable Handle Wrapper (handles pointer drag position) */}
       <div
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -183,19 +206,28 @@ export const SlideToAcceptButton: React.FC<SlideToAcceptButtonProps> = ({
             ? 'none'
             : 'transform 340ms cubic-bezier(0.22, 1.35, 0.36, 1)',
         }}
-        className={`absolute top-1 left-1 h-8 rounded-lg flex items-center justify-center shadow-md touch-none ${
-          isSubmitting || isApproved
-            ? 'bg-white text-emerald-700 cursor-default'
-            : 'bg-white text-[#0A192F] cursor-grab active:cursor-grabbing hover:bg-sky-50'
-        }`}
+        className="absolute top-1 left-1 h-8 touch-none"
       >
-        {isSubmitting ? (
-          <Loader2 className="w-4 h-4 animate-spin text-[#0284C7]" />
-        ) : isApproved ? (
-          <Check className="w-4 h-4 text-emerald-600" />
-        ) : (
-          <ChevronsRight className="w-4 h-4 text-[#0284C7]" />
-        )}
+        {/* Inner Thumb (nudges gently right when idle; stops immediately while dragging) */}
+        <div
+          className={`w-full h-full rounded-lg flex items-center justify-center shadow-md ${
+            isIdle ? 'slide-handle-nudge' : ''
+          } ${
+            isSubmitting || isApproved
+              ? 'bg-white text-emerald-700 cursor-default'
+              : 'bg-white text-[#0A192F] cursor-grab active:cursor-grabbing hover:bg-sky-50'
+          }`}
+        >
+          {isSubmitting ? (
+            <Loader2 className="w-4 h-4 animate-spin text-[#0284C7]" />
+          ) : isApproved ? (
+            <Check className="w-4 h-4 text-emerald-600" />
+          ) : (
+            <ChevronsRight
+              className={`w-4 h-4 text-[#0284C7] ${isIdle ? 'slide-chevron-flow' : ''}`}
+            />
+          )}
+        </div>
       </div>
     </div>
   );

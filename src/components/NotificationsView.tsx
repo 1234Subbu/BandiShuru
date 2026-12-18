@@ -1,14 +1,13 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useMemo } from 'react';
 import { motion } from 'motion/react';
-import { ArrowRight, Bell, Play, Truck, XCircle } from 'lucide-react';
+import { ArrowRight, Bell, Navigation, Truck, XCircle } from 'lucide-react';
 import type { AppNotification } from '../types/fleet';
-import { markNotificationsRead } from '../services/fleetService';
+import { markNotificationRead } from '../services/fleetService';
 import { formatFirestoreTime } from '../lib/firebase';
 
 interface NotificationsViewProps {
   notifications: AppNotification[];
   onOpenRideId?: (rideId: string, focusSection?: 'offers') => void;
-  onStartRideByRideId?: (rideId: string) => void;
 }
 
 function parseNotificationDate(ts: unknown): Date | null {
@@ -60,23 +59,14 @@ function getDateGroupInfo(date: Date | null): { key: string; label: string } {
 export const NotificationsView: React.FC<NotificationsViewProps> = ({
   notifications,
   onOpenRideId,
-  onStartRideByRideId,
 }) => {
-  const markedIdsRef = useRef<Set<string>>(new Set());
-
-  useEffect(() => {
-    const unreadIds = notifications
-      .filter((n) => !n.read && n.id && !markedIdsRef.current.has(n.id))
-      .map((n) => n.id!);
-
-    if (unreadIds.length === 0) return;
-
-    unreadIds.forEach((id) => markedIdsRef.current.add(id));
-    void markNotificationsRead(unreadIds).catch((err) => {
-      unreadIds.forEach((id) => markedIdsRef.current.delete(id));
-      console.error('Failed to mark notifications as read:', err);
-    });
-  }, [notifications]);
+  const handleMarkSingleRead = (notification: AppNotification) => {
+    if (!notification.read && notification.id) {
+      void markNotificationRead(notification.id).catch((err) => {
+        console.error('Failed to mark notification as read:', err);
+      });
+    }
+  };
 
   const groupedNotifications = useMemo(() => {
     const groups: Array<{ key: string; label: string; items: AppNotification[] }> = [];
@@ -133,9 +123,6 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                   const isOfferNotification =
                     n.category === 'offer_received' ||
                     n.title.toLowerCase().includes('new vehicle offer');
-                  const isOfferAccepted =
-                    n.category === 'offer_accepted' ||
-                    n.title.toLowerCase().includes('offer accepted');
                   const isOfferClosed =
                     n.category === 'offer_closed' ||
                     n.title.toLowerCase().includes('requirement assigned') ||
@@ -161,6 +148,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                       initial={{ opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.2, delay: Math.min(idx * 0.03, 0.18) }}
+                      onClick={() => handleMarkSingleRead(n)}
                       className={`p-4 sm:p-5 flex items-start justify-between gap-4 transition-colors ${
                         isOfferClosed
                           ? 'bg-red-50/45 hover:bg-red-50/70'
@@ -194,45 +182,40 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                         </p>
                       </div>
 
-                      {n.relatedRideId && (onOpenRideId || onStartRideByRideId) && (
+                      {n.relatedRideId && onOpenRideId && (
                         <div className="flex items-center gap-2 shrink-0">
-                          {isOfferNotification && onOpenRideId ? (
+                          {isOfferNotification ? (
                             <motion.button
                               whileHover={{ y: -1 }}
                               whileTap={{ scale: 0.97 }}
                               type="button"
-                              onClick={() => onOpenRideId(n.relatedRideId!, 'offers')}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleMarkSingleRead(n);
+                                onOpenRideId(n.relatedRideId!, 'offers');
+                              }}
                               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#099EC3] rounded-xl shadow-sm shadow-sky-950/15 hover:brightness-110 transition-all cursor-pointer whitespace-nowrap"
                             >
                               <Truck className="w-3.5 h-3.5 text-sky-200" />
                               <span>Check Offer</span>
                               <ArrowRight className="w-3.5 h-3.5" />
                             </motion.button>
-                          ) : isOfferAccepted ? (
+                          ) : (
                             <motion.button
                               whileHover={{ y: -1 }}
                               whileTap={{ scale: 0.97 }}
                               type="button"
-                              onClick={() =>
-                                onStartRideByRideId
-                                  ? onStartRideByRideId(n.relatedRideId!)
-                                  : onOpenRideId?.(n.relatedRideId!)
-                              }
-                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 via-teal-600 to-[#099EC3] rounded-xl shadow-sm shadow-emerald-950/15 hover:brightness-110 transition-all cursor-pointer whitespace-nowrap"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleMarkSingleRead(n);
+                                onOpenRideId(n.relatedRideId!);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#0284C7] rounded-xl shadow-sm shadow-sky-950/15 hover:brightness-110 transition-all cursor-pointer whitespace-nowrap"
                             >
-                              <Play className="w-3.5 h-3.5 fill-current" />
-                              <span>Start Ride</span>
-                              <ArrowRight className="w-3.5 h-3.5" />
+                              <Navigation className="w-3.5 h-3.5 text-sky-200" />
+                              <span>Track Ride</span>
                             </motion.button>
-                          ) : onOpenRideId ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenRideId(n.relatedRideId!)}
-                              className="px-3.5 py-2 text-xs font-semibold text-[#0A192F] bg-slate-100 hover:bg-sky-100/80 hover:text-[#0284C7] border border-slate-200/70 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
-                            >
-                              Open Ride
-                            </button>
-                          ) : null}
+                          )}
                         </div>
                       )}
                     </motion.div>

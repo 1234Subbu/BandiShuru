@@ -3,16 +3,12 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
   Bell,
-  Calendar,
   CarFront,
   CheckCircle2,
   ChevronDown,
   ClipboardList,
-  Clock,
-  Inbox,
   LogOut,
   Menu,
-  Phone,
   Play,
   Plus,
   Receipt,
@@ -23,17 +19,14 @@ import {
 } from 'lucide-react';
 import { BrandMark, BrandWordmark } from './BrandMark';
 import type { BrandConfig } from '../config/brand';
-import {
-  extractTripShiftTime,
-  extractTripShiftType,
-  formatPaymentTypeLabel,
-  type AppNotification,
-  type AppUser,
-  type PaymentRecord,
-  type RideRequirement,
-  type TripRecord,
-  type Vehicle,
-  type VehicleOffer,
+import type {
+  AppNotification,
+  AppUser,
+  PaymentRecord,
+  RideRequirement,
+  TripRecord,
+  Vehicle,
+  VehicleOffer,
 } from '../types/fleet';
 import {
   acceptRideDirectly,
@@ -45,6 +38,7 @@ import {
   getRideRequirementById,
   getTripsForUser,
   isAuthorizedAdminEmail,
+  markNotificationsRead,
   rejectVehicleOffer,
   subscribeAvailableRides,
   subscribeMyPostedRides,
@@ -55,6 +49,10 @@ import {
   withdrawVehicleOffer,
 } from '../services/fleetService';
 import { formatFirestoreTime, logOutUser } from '../lib/firebase';
+import {
+  initNotificationAudioUnlock,
+  playNotificationChime,
+} from '../lib/notificationSound';
 import { PostRideForm } from './PostRideForm';
 import { AvailableRidesView } from './AvailableRidesView';
 import { RideDetailsView } from './RideDetailsView';
@@ -82,7 +80,6 @@ export type NavSection =
   | 'overview'
   | 'post_ride'
   | 'my_rides'
-  | 'requests'
   | 'profile'
   | 'notifications'
   | 'admin_console'
@@ -111,6 +108,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     currentUser.role === 'admin' && isAuthorizedAdminEmail(currentUser.email);
 
   const [section, setSection] = useState<NavSection>(initialSection || 'overview');
+  const [dashboardBoardTab, setDashboardBoardTab] = useState<'available' | 'active'>('available');
   const [myRidesTab, setMyRidesTab] = useState<MyRidesTab>('assigned_trips');
   const [profileTab, setProfileTab] = useState<ProfileTab>('account');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -203,6 +201,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   useEffect(() => {
     notifsInitRef.current = false;
     seenNotifIdsRef.current.clear();
+    const cleanupAudioUnlock = initNotificationAudioUnlock();
     setRidesLoading(true);
     const unsubAvailable = subscribeAvailableRides((items) => {
       setAvailableRides(items);
@@ -259,40 +258,23 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
           return;
         }
 
-        const newlyArrivedAccepted = rows.find(
-          (n) =>
-            n.id &&
-            !seenNotifIdsRef.current.has(n.id) &&
-            !n.read &&
-            n.category === 'offer_accepted'
+        const newlyArrivedUnread = rows.filter(
+          (n) => n.id && !seenNotifIdsRef.current.has(n.id) && !n.read
         );
 
-        const newlyArrivedRideApproved = rows.find(
-          (n) =>
-            n.id &&
-            !seenNotifIdsRef.current.has(n.id) &&
-            !n.read &&
-            n.category === 'ride_approved'
+        const newlyArrivedRideApproved = newlyArrivedUnread.find(
+          (n) => n.category === 'ride_approved'
         );
 
         rows.forEach((n) => {
           if (n.id) seenNotifIdsRef.current.add(n.id);
         });
 
-        if (newlyArrivedAccepted) {
-          const routeMatch = newlyArrivedAccepted.message.match(/for (.+?) to (.+?) on /);
-          const codeMatch = newlyArrivedAccepted.title.match(/([A-Z]+-\d+)/);
-          setCelebration({
-            variant: 'driver_accepted',
-            rideCode: codeMatch?.[1] || 'TRIP',
-            title: newlyArrivedAccepted.title || 'Your Vehicle Offer Was Accepted!',
-            subtitle: newlyArrivedAccepted.message,
-            origin: routeMatch?.[1] || 'Pickup Corridor',
-            destination: routeMatch?.[2] || 'Destination Hub',
-            meta: 'Trip confirmed in My Rides -> Assigned Trips',
-          });
-          void refreshRef.current();
-        } else if (newlyArrivedRideApproved) {
+        if (newlyArrivedUnread.length > 0) {
+          void playNotificationChime();
+        }
+
+        if (newlyArrivedRideApproved) {
           setToastMsg(newlyArrivedRideApproved.message);
           if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
             new Notification(newlyArrivedRideApproved.title, {
@@ -306,6 +288,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     );
 
     return () => {
+      cleanupAudioUnlock();
       unsubAvailable();
       unsubMine();
       unsubTrips();
@@ -331,13 +314,21 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const pendingReceivedOffers = [...receivedOffers]
     .filter((o) => o.status === 'Pending')
     .sort((a, b) => getCreatedMs(a.createdAt) - getCreatedMs(b.createdAt));
-  const supervisorAcceptedTrips = [...trips]
-    .filter((t) => t.posterUid === currentUser.uid)
-    .sort((a, b) => getCreatedMs(b.createdAt) - getCreatedMs(a.createdAt));
-  const requestsCount = supervisorAcceptedTrips.length + pendingReceivedOffers.length;
   const activeTripsCount = trips.filter(
     (t) => !['Trip Completed', 'Cancelled'].includes(t.status)
   ).length;
+  const postedActiveTrips = trips.filter(
+    (t) =>
+      t.posterUid === currentUser.uid &&
+      !['Trip Completed', 'Cancelled'].includes(t.status)
+  );
+  const showPostedActiveRidesOption =
+    currentUser.role === 'supervisor' ||
+    postedActiveTrips.length > 0 ||
+    myPostedRides.length > 0;
+  const effectiveDashboardBoardTab = showPostedActiveRidesOption
+    ? dashboardBoardTab
+    : 'available';
   const startedDriverTrip =
     trips.find(
       (t) =>
@@ -351,6 +342,17 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const uniqueAcceptedOffers = acceptedOffersList.filter(
     (offer, idx, arr) => arr.findIndex((x) => x.id === offer.id) === idx
   );
+
+  const handleOpenNotifications = () => {
+    setSection('notifications');
+    setMobileMenuOpen(false);
+    const unreadIds = notifications.filter((n) => !n.read && n.id).map((n) => n.id!);
+    if (unreadIds.length > 0) {
+      void markNotificationsRead(unreadIds).catch((err) => {
+        console.error('Failed to mark notifications as read:', err);
+      });
+    }
+  };
 
   const openRideDetails = async (ride: RideRequirement, focusSection?: 'offers') => {
     setFocusOffersSection(focusSection === 'offers');
@@ -551,6 +553,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             <button
               type="button"
               onClick={() => {
+                setDashboardBoardTab('available');
                 setSection('overview');
                 setMobileMenuOpen(false);
               }}
@@ -569,7 +572,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             <nav className="hidden md:flex items-center gap-1 p-1 bg-slate-100/90 rounded-xl border border-slate-200/70">
               <button
                 type="button"
-                onClick={() => setSection('overview')}
+                onClick={() => {
+                  setDashboardBoardTab('available');
+                  setSection('overview');
+                }}
                 className={`relative z-10 px-3.5 py-1.5 text-sm font-medium rounded-lg whitespace-nowrap shrink-0 ${
                   section === 'overview'
                     ? 'text-[#0A192F] font-semibold'
@@ -611,30 +617,6 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 My Rides
               </button>
 
-              {(currentUser.role === 'supervisor' || requestsCount > 0 || isAdmin) && (
-                <button
-                  type="button"
-                  onClick={() => setSection('requests')}
-                  className={`relative z-10 inline-flex items-center gap-1.5 px-3.5 py-1.5 text-sm font-medium rounded-lg whitespace-nowrap shrink-0 ${
-                    section === 'requests'
-                      ? 'text-[#0A192F] font-semibold'
-                      : 'text-slate-600 hover:text-[#0F172A]'
-                  }`}
-                >
-                  {section === 'requests' && (
-                    <motion.span
-                      layoutId="topNavIndicator"
-                      transition={{ type: 'spring', stiffness: 440, damping: 35 }}
-                      className="absolute inset-0 bg-white rounded-lg shadow-xs border border-slate-200/70 -z-10"
-                    />
-                  )}
-                  <span>Requests</span>
-                  <span className="text-xs font-mono-num font-bold text-[#0284C7]">
-                    ({requestsCount})
-                  </span>
-                </button>
-              )}
-
               {isAdmin && (
                 <button
                   type="button"
@@ -675,34 +657,9 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               Post a Ride
             </motion.button>
 
-            {pendingReceivedOffers.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSection('requests');
-                  setMobileMenuOpen(false);
-                }}
-                aria-label="Offers"
-                className={`md:hidden relative inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold rounded-xl border whitespace-nowrap shrink-0 ${
-                  section === 'requests'
-                    ? 'bg-sky-50 border-sky-200 text-[#0284C7]'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <Inbox className="w-3.5 h-3.5 text-[#0284C7]" />
-                <span>Offers</span>
-                <span className="font-mono-num font-bold text-[#0284C7]">
-                  ({pendingReceivedOffers.length})
-                </span>
-              </button>
-            )}
-
             <button
               type="button"
-              onClick={() => {
-                setSection('notifications');
-                setMobileMenuOpen(false);
-              }}
+              onClick={handleOpenNotifications}
               aria-label="Notifications"
               className={`relative p-2.5 rounded-xl border whitespace-nowrap shrink-0 ${
                 section === 'notifications'
@@ -852,6 +809,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setDashboardBoardTab('available');
                   setSection('overview');
                   setMobileMenuOpen(false);
                 }}
@@ -862,6 +820,22 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   {availableRides.length}
                 </span>
               </button>
+              {showPostedActiveRidesOption && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDashboardBoardTab('active');
+                    setSection('overview');
+                    setMobileMenuOpen(false);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2 text-left text-sm font-semibold text-[#0F172A] bg-emerald-50/70 rounded-xl flex items-center justify-between"
+                >
+                  <span>Active Rides</span>
+                  <span className="font-mono-num text-xs font-bold text-emerald-700">
+                    {postedActiveTrips.length}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -884,21 +858,6 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               >
                 My Rides &amp; Trips
               </button>
-              {(currentUser.role === 'supervisor' || requestsCount > 0 || isAdmin) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSection('requests');
-                    setMobileMenuOpen(false);
-                  }}
-                  className="w-full min-h-[44px] px-3.5 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-xl flex items-center justify-between"
-                >
-                  <span>Requests</span>
-                  <span className="font-mono-num text-xs font-bold text-[#0284C7]">
-                    {requestsCount}
-                  </span>
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1068,64 +1027,97 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                     {currentUser.agencyName || currentUser.fullName}
                   </h1>
 
-                  <div className="grid grid-cols-2 sm:flex sm:flex-row items-center gap-2 sm:gap-3 w-full sm:w-auto shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto shrink-0">
                     <motion.button
                       whileHover={{ y: -1 }}
                       whileTap={{ scale: 0.98 }}
                       type="button"
-                      onClick={scrollToAvailableRides}
-                      className="min-h-[40px] sm:min-h-[42px] min-w-0 inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-5 py-2 text-[11px] sm:text-sm font-semibold text-[#0A192F] bg-white rounded-xl hover:bg-sky-50 shadow-sm whitespace-nowrap"
+                      onClick={() => {
+                        setDashboardBoardTab('available');
+                        scrollToAvailableRides();
+                      }}
+                      className={`min-h-[40px] sm:min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 text-[11px] sm:text-sm font-semibold rounded-xl shadow-sm whitespace-nowrap transition-colors ${
+                        effectiveDashboardBoardTab === 'available'
+                          ? 'text-[#0A192F] bg-white hover:bg-sky-50'
+                          : 'text-white bg-white/15 border border-white/25 hover:bg-white/25'
+                      }`}
                     >
-                      <ClipboardList className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#0284C7] shrink-0" />
-                      <span className="truncate">Available Rides ({availableRides.length})</span>
+                      <ClipboardList
+                        className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
+                          effectiveDashboardBoardTab === 'available' ? 'text-[#0284C7]' : 'text-sky-200'
+                        }`}
+                      />
+                      <span>Available Rides ({availableRides.length})</span>
                     </motion.button>
+
+                    {showPostedActiveRidesOption && (
+                      <motion.button
+                        whileHover={{ y: -1 }}
+                        whileTap={{ scale: 0.98 }}
+                        type="button"
+                        onClick={() => {
+                          setDashboardBoardTab('active');
+                          scrollToAvailableRides();
+                        }}
+                        className={`min-h-[40px] sm:min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 text-[11px] sm:text-sm font-semibold rounded-xl shadow-sm whitespace-nowrap transition-colors ${
+                          effectiveDashboardBoardTab === 'active'
+                            ? 'text-[#0A192F] bg-white hover:bg-emerald-50'
+                            : 'text-white bg-white/15 border border-white/25 hover:bg-white/25'
+                        }`}
+                      >
+                        {postedActiveTrips.length > 0 ? (
+                          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                        ) : (
+                          <Truck
+                            className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
+                              effectiveDashboardBoardTab === 'active'
+                                ? 'text-emerald-600'
+                                : 'text-emerald-300'
+                            }`}
+                          />
+                        )}
+                        <span>Active Rides ({postedActiveTrips.length})</span>
+                      </motion.button>
+                    )}
 
                     <motion.button
                       whileHover={{ y: -1 }}
                       whileTap={{ scale: 0.98 }}
                       type="button"
                       onClick={() => setSection('post_ride')}
-                      className="min-h-[40px] sm:min-h-[42px] min-w-0 inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-5 py-2 text-[11px] sm:text-sm font-semibold text-white bg-gradient-to-r from-[#0284C7] to-[#0EA5E9] rounded-xl hover:brightness-105 shadow-md shadow-sky-950/25 whitespace-nowrap"
+                      className="min-h-[40px] sm:min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-5 py-2 text-[11px] sm:text-sm font-semibold text-white bg-gradient-to-r from-[#0284C7] to-[#0EA5E9] rounded-xl hover:brightness-105 shadow-md shadow-sky-950/25 whitespace-nowrap"
                     >
                       <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                      <span className="truncate">Post a Ride</span>
+                      <span>Post a Ride</span>
                     </motion.button>
                   </div>
                 </div>
               </motion.section>
 
-              {/* Incoming Driver Requests on Dashboard (oldest first -> latest at bottom) */}
-              {pendingReceivedOffers.length > 0 && (
-                <section className="surface-card rounded-2xl p-5 space-y-3 border-sky-200/90 bg-gradient-to-r from-sky-50/50 via-white to-white">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-sm font-bold text-[#0F172A] flex items-center gap-2">
-                      <Inbox className="w-4 h-4 text-[#0284C7]" />
-                      Requests ({pendingReceivedOffers.length})
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setSection('requests')}
-                      className="text-xs font-semibold text-[#0284C7] hover:underline"
-                    >
-                      Open Requests
-                    </button>
-                  </div>
-                  <div className="divide-y divide-slate-100">
-                    {pendingReceivedOffers.map((o, idx) => renderPendingRequestRow(o, idx))}
-                  </div>
-                </section>
-              )}
-
-              {/* Primary Focus: Live Available Rides */}
+              {/* Primary Focus: Live Available Rides or Posted Active Rides Updates */}
               <div ref={availableSectionRef}>
-                <AvailableRidesView
-                  rides={availableRides}
-                  loading={ridesLoading}
-                  currentUid={currentUser.uid}
-                  title="Available Rides"
-                  onAcceptRide={handleDirectAcceptRide}
-                  onAcceptError={(msg) => showToast(msg)}
-                />
+                {effectiveDashboardBoardTab === 'active' ? (
+                  <TripManagementView
+                    trips={postedActiveTrips}
+                    payments={payments}
+                    currentUser={currentUser}
+                    filterTab="active"
+                    initialActiveTripId={initialActiveTripId}
+                    onClearInitialActiveTrip={() => setInitialActiveTripId(null)}
+                    onOpenRideDetails={(rideId) => void openRideById(rideId)}
+                    onRefresh={refreshSecondaryData}
+                    onToast={showToast}
+                  />
+                ) : (
+                  <AvailableRidesView
+                    rides={availableRides}
+                    loading={ridesLoading}
+                    currentUid={currentUser.uid}
+                    title="Available Rides"
+                    onAcceptRide={handleDirectAcceptRide}
+                    onAcceptError={(msg) => showToast(msg)}
+                  />
+                )}
               </div>
             </motion.div>
           )}
@@ -1514,168 +1506,6 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             </motion.div>
           )}
 
-          {section === 'requests' && (
-            <motion.div
-              key="requests"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.2 }}
-              className="space-y-5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h1 className="text-2xl font-bold text-[#0F172A]">Requests</h1>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Driver-accepted rides with assigned driver and trip details.
-                  </p>
-                </div>
-                <span className="text-xs font-mono-num font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                  {supervisorAcceptedTrips.length} accepted
-                </span>
-              </div>
-
-              {supervisorAcceptedTrips.length === 0 && pendingReceivedOffers.length === 0 ? (
-                <div className="surface-card rounded-2xl p-12 text-center">
-                  <div className="w-12 h-12 rounded-2xl bg-sky-50 text-[#0284C7] flex items-center justify-center mx-auto mb-3">
-                    <Inbox className="w-6 h-6" />
-                  </div>
-                  <h3 className="text-base font-bold text-[#0F172A] mb-1">
-                    No driver-accepted rides yet
-                  </h3>
-                  <p className="text-sm text-slate-500">
-                    As soon as a driver slides to accept one of your posted rides, their driver and
-                    trip details will appear here automatically.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {supervisorAcceptedTrips.length > 0 && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {supervisorAcceptedTrips.map((trip) => {
-                        const linkedRide = myPostedRides.find((r) => r.id === trip.rideId);
-                        const linkedPayment = payments.find(
-                          (p) => p.tripId === trip.id || p.rideId === trip.rideId
-                        );
-                        const shiftType = extractTripShiftType(linkedRide?.specialInstructions);
-                        const shiftTime = extractTripShiftTime(
-                          linkedRide?.specialInstructions,
-                          linkedRide?.expectedArrivalTime
-                        );
-                        const payoutAmount =
-                          linkedPayment?.agreedAmount ?? linkedRide?.expectedPaymentAmount ?? 0;
-
-                        return (
-                          <div
-                            key={trip.id}
-                            className="surface-card rounded-xl p-3 space-y-2 border-emerald-200/70"
-                          >
-                            {/* Top Status & Date */}
-                            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800 shrink-0">
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  Approved
-                                </span>
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-[#0284C7] border border-sky-200/70 truncate">
-                                  {trip.status}
-                                </span>
-                              </div>
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold font-mono-num text-[#0A192F] shrink-0">
-                                <Calendar className="w-3 h-3 text-[#0284C7]" />
-                                {trip.travelDate}
-                              </span>
-                            </div>
-
-                            {/* Trip Route & Times */}
-                            <div className="space-y-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <h3 className="font-display text-sm font-bold text-[#0A192F] truncate">
-                                  {linkedRide
-                                    ? `${linkedRide.mainPickupLocation} → ${linkedRide.finalDropLocation}`
-                                    : trip.routeSummary}
-                                </h3>
-                                {linkedRide?.vehicleType && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-[#0A192F] text-[11px] font-semibold shrink-0">
-                                    <CarFront className="w-3 h-3 text-[#0284C7]" />
-                                    {linkedRide.vehicleType}
-                                  </span>
-                                )}
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-600 font-mono-num">
-                                <span className="inline-flex items-center gap-1">
-                                  <Clock className="w-3 h-3 text-[#0284C7]" />
-                                  Reporting: <strong className="text-[#0A192F]">{trip.reportingTime}</strong>
-                                </span>
-                                {shiftType && shiftTime && (
-                                  <span>
-                                    {shiftType}: <strong className="text-[#0A192F]">{shiftTime}</strong>
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Driver Details Compact Strip */}
-                            <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-1.5 flex items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <p className="text-xs font-bold text-[#0A192F] truncate">
-                                  {trip.driverName || trip.providerName || 'Assigned Driver'}
-                                </p>
-                                <p className="text-[11px] text-slate-600 font-mono-num truncate">
-                                  {trip.vehicleRegistration || 'Vehicle Assigned'}
-                                  {trip.driverContact ? ` · ${trip.driverContact}` : ''}
-                                </p>
-                              </div>
-                              {trip.driverContact && (
-                                <a
-                                  href={`tel:${trip.driverContact}`}
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-sky-50 text-[#0284C7] border border-sky-200 text-[11px] font-bold hover:bg-sky-100 shrink-0"
-                                >
-                                  <Phone className="w-3 h-3" />
-                                  Call
-                                </a>
-                              )}
-                            </div>
-
-                            {/* Payout Footer */}
-                            <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2">
-                              <span className="text-base font-black font-mono-num text-emerald-700 leading-none">
-                                ₹{payoutAmount.toLocaleString()}
-                              </span>
-                              <span className="text-[11px] font-semibold text-slate-700 truncate">
-                                {linkedPayment
-                                  ? `${formatPaymentTypeLabel(
-                                      linkedPayment.paymentType,
-                                      linkedPayment.notes
-                                    )} · ${linkedPayment.status}`
-                                  : linkedRide
-                                  ? formatPaymentTypeLabel(
-                                      linkedRide.paymentType,
-                                      linkedRide.paymentNotes
-                                    )
-                                  : 'Approved'}
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {pendingReceivedOffers.length > 0 && (
-                    <div className="surface-card rounded-2xl divide-y divide-slate-100 overflow-hidden">
-                      <div className="px-4 py-3 bg-slate-50 border-b border-slate-100 text-xs font-bold text-slate-700">
-                        Pending Vehicle Offers ({pendingReceivedOffers.length})
-                      </div>
-                      {pendingReceivedOffers.map((o, idx) => renderPendingRequestRow(o, idx, true))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </motion.div>
-          )}
-
           {section === 'profile' && (
             <motion.div
               key="profile"
@@ -1770,7 +1600,6 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               <NotificationsView
                 notifications={notifications}
                 onOpenRideId={openRideById}
-                onStartRideByRideId={handleStartOrOpenActiveTrip}
               />
             </motion.div>
           )}
@@ -1803,6 +1632,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             >
               <RideDetailsView
                 ride={selectedRide}
+                assignedTrip={trips.find((t) => t.rideId === selectedRide.id)}
                 currentUser={currentUser}
                 myVehicles={myVehicles}
                 focusSection={focusOffersSection ? 'offers' : undefined}

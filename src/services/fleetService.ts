@@ -175,12 +175,12 @@ export function subscribeNotifications(
     ? query(
         collection(db, 'notifications'),
         where('recipientUid', 'in', [uid, 'admin_alerts']),
-        limit(50)
+        limit(500)
       )
     : query(
         collection(db, 'notifications'),
         where('recipientUid', '==', uid),
-        limit(50)
+        limit(500)
       );
   return onSnapshot(
     q,
@@ -1337,15 +1337,7 @@ export async function acceptVehicleOffer(input: {
     }
     await histBatch.commit();
 
-    // 8. Notify accepted provider & rejected providers
-    await createNotification({
-      recipientUid: offer.providerUid,
-      title: `Offer Accepted · ${ride.mainPickupLocation} → ${ride.finalDropLocation}`,
-      message: `${ride.agencyName} accepted your offer (${offer.registrationNumber}) for ${ride.mainPickupLocation} to ${ride.finalDropLocation} on ${ride.travelDate}.`,
-      category: 'offer_accepted',
-      relatedRideId: ride.id,
-    });
-
+    // 8. Notify competing rejected providers only (no acceptance notification sent to driver)
     for (const comp of rejectedOffers) {
       await createNotification({
         recipientUid: comp.providerUid,

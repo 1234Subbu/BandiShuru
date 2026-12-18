@@ -28,6 +28,7 @@ import {
   type PassengerRecord,
   type PickupStop,
   type RideRequirement,
+  type TripRecord,
   type Vehicle,
   type VehicleOffer,
   type VehicleType,
@@ -50,6 +51,7 @@ import { formatFirestoreTime } from '../lib/firebase';
 
 interface RideDetailsViewProps {
   ride: RideRequirement;
+  assignedTrip?: TripRecord;
   currentUser: AppUser;
   myVehicles: Vehicle[];
   focusSection?: 'offers';
@@ -69,6 +71,7 @@ const STATUS_LABELS: Record<RideRequirement['status'], string> = {
 
 export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
   ride,
+  assignedTrip,
   currentUser,
   myVehicles,
   focusSection,
@@ -86,7 +89,7 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
   const [stops, setStops] = useState<PickupStop[]>([]);
   const [offers, setOffers] = useState<VehicleOffer[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showRouteMap, setShowRouteMap] = useState(true);
+  const [showRouteMap, setShowRouteMap] = useState(false);
   const [savingStops, setSavingStops] = useState(false);
   const [busyOfferId, setBusyOfferId] = useState<string | null>(null);
 
@@ -518,6 +521,42 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
           )}
         </dl>
       </motion.section>
+
+      {assignedTrip && (
+        <motion.section
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+          className="surface-card rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 border-emerald-200/80 bg-emerald-50/40"
+        >
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                <CheckCircle2 className="w-3 h-3" />
+                {assignedTrip.status}
+              </span>
+              <span className="text-xs font-bold text-[#0A192F] truncate">
+                Driver: {assignedTrip.driverName || assignedTrip.providerName || 'Assigned Driver'}
+              </span>
+              {assignedTrip.vehicleRegistration && (
+                <span className="text-[11px] font-mono-num text-slate-600">
+                  · {assignedTrip.vehicleRegistration}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {assignedTrip.driverContact && (
+            <a
+              href={`tel:${assignedTrip.driverContact}`}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white text-[#0284C7] border border-sky-200 text-xs font-bold hover:bg-sky-50 shrink-0"
+            >
+              <Phone className="w-3 h-3" />
+              {assignedTrip.driverContact} · Call
+            </a>
+          )}
+        </motion.section>
+      )}
 
       {/* Route Map & Ordered Pickup Points (Visible only to poster, admin, or accepted driver) */}
       {!loading && !canViewPassengersAndRoute && (
