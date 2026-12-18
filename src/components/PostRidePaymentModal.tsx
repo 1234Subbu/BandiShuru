@@ -172,11 +172,11 @@ export const PostRidePaymentModal: React.FC<PostRidePaymentModalProps> = ({
               ) : (
                 <>
                   <p className="text-sm text-slate-600 leading-relaxed">
-                    Have you received the spot payment for this ride? Selecting{' '}
-                    <strong className="text-[#0F172A]">Payment Received</strong> settles this record
-                    immediately. Selecting{' '}
-                    <strong className="text-[#0F172A]">Payment Not Received</strong> alerts the
-                    posting supervisor and administrator.
+                    Did you receive the spot payment? All payment responsibility belongs solely to
+                    the posting supervisor. Select{' '}
+                    <strong className="text-[#0F172A]">Payment Received</strong> to settle now, or{' '}
+                    <strong className="text-[#0F172A]">Payment Not Received</strong> to alert the
+                    supervisor.
                   </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">

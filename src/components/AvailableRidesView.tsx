@@ -4,14 +4,8 @@ import {
   ArrowRight,
   Calendar,
   CarFront,
-  CheckCircle2,
   Clock,
-  Eye,
-  IndianRupee,
   Phone,
-  Truck,
-  Users,
-  XCircle,
 } from 'lucide-react';
 import {
   extractTripShiftTime,
@@ -19,6 +13,7 @@ import {
   formatPaymentTypeLabel,
   type RideRequirement,
 } from '../types/fleet';
+import { SlideToAcceptButton } from './SlideToAcceptButton';
 
 interface AvailableRidesViewProps {
   rides: RideRequirement[];
@@ -27,7 +22,8 @@ interface AvailableRidesViewProps {
   currentUid: string;
   title?: string;
   subtitle?: string;
-  onViewDetails: (ride: RideRequirement) => void;
+  onAcceptRide?: (ride: RideRequirement) => Promise<void>;
+  onAcceptError?: (message: string) => void;
 }
 
 const PAGE_SIZE = 12;
@@ -84,9 +80,11 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
   currentUid,
   title = 'Available Rides',
   subtitle,
-  onViewDetails,
+  onAcceptRide,
+  onAcceptError,
 }) => {
   const [page, setPage] = useState(1);
+  const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
 
   const filteredRides = useMemo(() => {
     const list = onlyMine ? rides.filter((r) => r.posterUid === currentUid) : rides;
@@ -100,47 +98,6 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
 
   const totalPages = Math.max(1, Math.ceil(filteredRides.length / PAGE_SIZE));
   const pagedRides = filteredRides.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-
-  const statusMeta = (s: RideRequirement['status']) => {
-    switch (s) {
-      case 'open':
-        return {
-          text: 'Open',
-          tone: 'text-emerald-700',
-          Icon: Clock,
-        };
-      case 'offers_received':
-        return {
-          text: 'Offer Received',
-          tone: 'text-[#0284C7]',
-          Icon: Truck,
-        };
-      case 'assigned':
-        return {
-          text: 'Driver Assigned',
-          tone: 'text-[#0A192F]',
-          Icon: CheckCircle2,
-        };
-      case 'in_progress':
-        return {
-          text: 'In Progress',
-          tone: 'text-amber-700',
-          Icon: Truck,
-        };
-      case 'completed':
-        return {
-          text: 'Completed',
-          tone: 'text-slate-600',
-          Icon: CheckCircle2,
-        };
-      case 'cancelled':
-        return {
-          text: 'Cancelled',
-          tone: 'text-red-700',
-          Icon: XCircle,
-        };
-    }
-  };
 
   return (
     <div className="space-y-5">
@@ -196,8 +153,6 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
         <motion.div layout className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
           <AnimatePresence mode="popLayout">
             {pagedRides.map((ride, index) => {
-              const st = statusMeta(ride.status);
-              const StatusIcon = st.Icon;
               const shiftType = extractTripShiftType(ride.specialInstructions);
               const shiftTime = extractTripShiftTime(
                 ride.specialInstructions,
@@ -213,35 +168,23 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
                   animate="visible"
                   exit="exit"
                   whileHover={{
-                    y: -3,
+                    y: -2,
                     transition: { type: 'spring', stiffness: 380, damping: 28 },
                   }}
-                  whileTap={{
-                    scale: 0.992,
-                    transition: { duration: 0.1 },
-                  }}
-                  onClick={() => onViewDetails(ride)}
-                  className="group surface-card rounded-xl overflow-hidden flex flex-col justify-between cursor-pointer hover:shadow-[0_14px_30px_-12px_rgba(2,132,199,0.22)] hover:border-sky-300/90 transition-[border-color,box-shadow] duration-200"
+                  className="group surface-card rounded-xl overflow-hidden flex flex-col justify-between hover:shadow-[0_14px_30px_-12px_rgba(2,132,199,0.22)] hover:border-sky-300/90 transition-[border-color,box-shadow] duration-200"
                 >
-                  <div>
-                    {/* Card Header */}
-                    <div className="px-4 pt-3.5 pb-3 bg-gradient-to-br from-[#0A192F]/[0.03] via-sky-50/35 to-transparent border-b border-slate-100">
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className="font-mono-num font-bold text-sm text-[#0A192F] truncate">
-                          {formatReadableDate(ride.travelDate)}
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1 text-[11px] font-semibold shrink-0 ${st.tone}`}
-                        >
-                          <StatusIcon className="w-3 h-3" />
-                          {st.text}
-                        </span>
+                  <div className="p-3 space-y-1.5">
+                    {/* 1. Travel Date & Login/Logout Time */}
+                    <div className="pb-1.5 border-b border-slate-100 space-y-1">
+                      <div className="flex items-center gap-1.5 text-sm font-bold font-mono-num text-[#0A192F]">
+                        <Calendar className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                        <span>{formatReadableDate(ride.travelDate)}</span>
                       </div>
 
                       {shiftType && (
-                        <div className="flex flex-wrap items-center gap-2 mb-2.5">
+                        <div className="flex items-center gap-1.5">
                           <span
-                            className={`px-2.5 py-0.5 rounded-md text-xs font-bold ${
+                            className={`px-1.5 py-0.5 rounded text-[11px] font-bold shrink-0 ${
                               shiftType === 'Login'
                                 ? 'bg-sky-100 text-[#0284C7]'
                                 : 'bg-amber-100 text-amber-800'
@@ -249,130 +192,119 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
                           >
                             {shiftType}
                           </span>
-                          <span className="text-sm sm:text-[15px] font-bold font-mono-num text-[#0A192F]">
+                          <span className="text-[13px] font-bold font-mono-num text-[#0A192F] truncate">
                             {shiftType} Time :-{' '}
                             {shiftTime ? formatReadableTime(shiftTime) : '—'}
                           </span>
                         </div>
                       )}
+                    </div>
 
-                      {/* Route Visual Transit Corridor */}
-                      <h3 className="font-display text-[15px] font-bold tracking-tight text-[#0A192F] leading-snug flex flex-wrap items-center gap-1">
-                        <span>{ride.mainPickupLocation}</span>
+                    {/* 2. Reporting Time */}
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                        <Clock className="w-3 h-3 text-[#0284C7]" />
+                        Reporting Time
+                      </span>
+                      <span className="font-bold font-mono-num text-[13px] text-[#0A192F]">
+                        {formatReadableTime(ride.reportingTime)}
+                      </span>
+                    </div>
+
+                    {/* 3. Route From -> To & Car Type on Right Side */}
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-display text-sm font-bold tracking-tight text-[#0A192F] leading-snug flex flex-wrap items-center gap-1 min-w-0">
+                        <span className="truncate">{ride.mainPickupLocation}</span>
                         <ArrowRight className="w-3.5 h-3.5 text-[#0284C7] shrink-0 transition-transform duration-200 group-hover:translate-x-1" />
-                        <span>{ride.finalDropLocation}</span>
+                        <span className="truncate">{ride.finalDropLocation}</span>
                       </h3>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-[#0A192F] text-[11px] font-semibold shrink-0">
+                        <CarFront className="w-3 h-3 text-[#0284C7]" />
+                        {ride.vehicleType || 'Any'}
+                      </span>
+                    </div>
 
-                      <p className="text-[11px] text-slate-500 font-medium mt-1 truncate">
-                        {ride.agencyName}
+                    {/* 4. Payment in Bigger & Bold */}
+                    <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2">
+                      <span className="font-black font-mono-num text-xl text-emerald-700 leading-none tracking-tight">
+                        ₹{ride.expectedPaymentAmount.toLocaleString()}
+                      </span>
+                      <span className="text-xs font-bold text-slate-800">
+                        {formatPaymentTypeLabel(ride.paymentType, ride.paymentNotes)}
+                      </span>
+                    </div>
+
+                    {/* 5. Supervisor Name & Small Call Option */}
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-[11px] font-medium text-slate-600 truncate">
+                        Supervisor:{' '}
+                        <span className="font-semibold text-[#0F172A]">
+                          {ride.supervisorName}
+                        </span>
+                      </span>
+                      {ride.supervisorMobile && (
+                        <a
+                          href={`tel:${ride.supervisorMobile}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 text-[#0284C7] border border-sky-200/80 text-[11px] font-semibold hover:bg-sky-100 transition-colors shrink-0"
+                        >
+                          <Phone className="w-2.5 h-2.5" />
+                          <span>Call</span>
+                        </a>
+                      )}
+                    </div>
+
+                    {cardErrors[ride.id] && (
+                      <p className="text-[11px] font-semibold text-red-600 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                        {cardErrors[ride.id]}
                       </p>
-                    </div>
-
-                    {/* Structured Operational Ledger */}
-                    <div className="p-4 space-y-2.5">
-                      <dl className="grid grid-cols-2 gap-y-2 gap-x-3 text-xs">
-                        <div>
-                          <dt className="text-[10px] font-medium text-slate-500 flex items-center gap-1">
-                            <Users className="w-3 h-3 text-[#0284C7]" />
-                            Passengers
-                          </dt>
-                          <dd className="font-bold font-mono-num text-[#0A192F] mt-0.5 text-xs">
-                            {ride.passengerCount}{' '}
-                            <span className="font-sans font-medium text-slate-600 text-[11px]">
-                              Pax
-                            </span>
-                          </dd>
-                        </div>
-
-                        <div>
-                          <dt className="text-[10px] font-medium text-slate-500 flex items-center gap-1">
-                            <CarFront className="w-3 h-3 text-[#0284C7]" />
-                            Car Type
-                          </dt>
-                          <dd className="font-semibold text-[#0A192F] mt-0.5 text-xs truncate">
-                            {ride.vehicleType || 'Any'}
-                          </dd>
-                        </div>
-
-                        <div>
-                          <dt className="text-[10px] font-medium text-slate-500 flex items-center gap-1">
-                            <Calendar className="w-3 h-3 text-[#0284C7]" />
-                            Travel Date
-                          </dt>
-                          <dd className="font-bold font-mono-num text-[#0A192F] mt-0.5 text-sm leading-tight">
-                            {formatReadableDate(ride.travelDate)}
-                          </dd>
-                        </div>
-
-                        <div>
-                          <dt className="text-[10px] font-medium text-slate-500 flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-[#0284C7]" />
-                            Reporting Time
-                          </dt>
-                          <dd className="font-bold font-mono-num text-[#0A192F] mt-0.5 text-sm leading-tight">
-                            {formatReadableTime(ride.reportingTime)}
-                          </dd>
-                        </div>
-
-                        <div>
-                          <dt className="text-[10px] font-medium text-slate-500 flex items-center gap-1">
-                            <Phone className="w-3 h-3 text-[#0284C7]" />
-                            Supervisor
-                          </dt>
-                          <dd className="font-semibold text-[#0F172A] mt-0.5 text-xs truncate">
-                            {ride.supervisorName}
-                          </dd>
-                        </div>
-
-                        <div>
-                          <dt className="text-[10px] font-medium text-slate-500 flex items-center gap-1">
-                            <Truck className="w-3 h-3 text-slate-400" />
-                            Vehicles
-                          </dt>
-                          <dd className="font-semibold font-mono-num text-[#0F172A] mt-0.5 text-xs">
-                            {ride.vehiclesRequired || 1}{' '}
-                            <span className="font-sans font-medium text-slate-600 text-[11px]">
-                              {(ride.vehiclesRequired || 1) === 1 ? 'Vehicle' : 'Vehicles'}
-                            </span>
-                          </dd>
-                        </div>
-                      </dl>
-
-                      {/* Payout Row */}
-                      <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-800">
-                          <IndianRupee className="w-3 h-3 text-emerald-600" />
-                          <span>Payout</span>
-                        </div>
-                        <div className="text-right">
-                          <span className="font-bold font-mono-num text-sm text-emerald-700">
-                            ₹{ride.expectedPaymentAmount.toLocaleString()}
-                          </span>
-                          <span className="text-[10px] font-medium text-slate-500 ml-1">
-                            · {formatPaymentTypeLabel(ride.paymentType, ride.paymentNotes)}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
+                    )}
                   </div>
 
-                  {/* Primary Action */}
-                  <div className="px-4 pb-3.5">
-                    <motion.button
-                      type="button"
-                      whileHover={{ y: -1 }}
-                      whileTap={{ scale: 0.985 }}
-                      transition={{ type: 'spring', stiffness: 450, damping: 28 }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onViewDetails(ride);
-                      }}
-                      className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-gradient-to-r from-[#0A192F] via-[#133059] to-[#0284C7] rounded-lg shadow-sm hover:opacity-95 whitespace-nowrap"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>View Ride Details</span>
-                      <ArrowRight className="w-3.5 h-3.5 opacity-80 group-hover:translate-x-0.5 transition-transform" />
-                    </motion.button>
+                  {/* Slide to Accept Action / Posted Status */}
+                  <div className="px-3 pb-3">
+                    {!onlyMine &&
+                    ['open', 'offers_received'].includes(ride.status) &&
+                    onAcceptRide ? (
+                      <SlideToAcceptButton
+                        label="Slide to Accept"
+                        onAccept={async () => {
+                          setCardErrors((prev) => {
+                            if (!prev[ride.id]) return prev;
+                            const next = { ...prev };
+                            delete next[ride.id];
+                            return next;
+                          });
+                          try {
+                            await onAcceptRide(ride);
+                          } catch (err) {
+                            let msg = 'Could not accept this ride. Please try again.';
+                            if (err instanceof Error) {
+                              try {
+                                const parsed = JSON.parse(err.message) as { error?: string };
+                                msg = parsed.error || err.message;
+                              } catch {
+                                msg = err.message;
+                              }
+                            }
+                            setCardErrors((prev) => ({ ...prev, [ride.id]: msg }));
+                            onAcceptError?.(msg);
+                            throw err;
+                          }
+                        }}
+                      />
+                    ) : (
+                      <div className="w-full min-h-[34px] inline-flex items-center justify-center px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700">
+                        {ride.status === 'assigned'
+                          ? 'Approved & Assigned'
+                          : ride.status === 'in_progress'
+                          ? 'Trip In Progress'
+                          : ride.status === 'completed'
+                          ? 'Completed'
+                          : ride.status === 'cancelled'
+                          ? 'Cancelled'
+                          : 'Open for Drivers'}
+                      </div>
+                    )}
                   </div>
                 </motion.article>
               );

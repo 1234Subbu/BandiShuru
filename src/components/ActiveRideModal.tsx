@@ -383,43 +383,40 @@ export const ActiveRideModal: React.FC<ActiveRideModalProps> = ({
               </div>
 
               {/* 2. Individual Passenger Pickup Markers */}
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                     Passenger Pickups ({pickedCount}/{passengers.length})
                   </h4>
-                  <span className="text-[11px] text-slate-400">
-                    Mark each passenger once onboard
-                  </span>
                 </div>
 
                 {loading ? (
-                  <div className="space-y-2.5">
+                  <div className="space-y-2">
                     {[1, 2].map((n) => (
                       <div key={n} className="h-16 bg-slate-100 rounded-xl animate-pulse" />
                     ))}
                   </div>
                 ) : passengers.length === 0 ? (
-                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 text-center">
-                    No individual passenger rows found for this ride.
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 text-center">
+                    No passenger details found for this ride.
                   </div>
                 ) : (
-                  <div className="space-y-2.5">
+                  <div className="space-y-2">
                     {passengers.map((p) => {
                       const picked = isPassengerPicked(p);
                       const busyKey = `pax_${p.id || p.sequenceOrder}`;
                       return (
                         <div
                           key={p.id || p.sequenceOrder}
-                          className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 transition-colors ${
+                          className={`p-3 rounded-xl border space-y-2 transition-colors ${
                             picked
                               ? 'bg-emerald-50/75 border-emerald-200'
                               : 'bg-white border-slate-200 hover:border-sky-200'
                           }`}
                         >
-                          <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <div className="flex items-start gap-2.5 min-w-0">
                             <span
-                              className={`w-7 h-7 rounded-lg text-xs font-mono-num font-bold flex items-center justify-center shrink-0 mt-0.5 ${
+                              className={`w-6 h-6 rounded-md text-xs font-mono-num font-bold flex items-center justify-center shrink-0 mt-0.5 ${
                                 picked
                                   ? 'bg-emerald-600 text-white'
                                   : 'bg-[#0A192F] text-white'
@@ -427,50 +424,54 @@ export const ActiveRideModal: React.FC<ActiveRideModalProps> = ({
                             >
                               {picked ? <CheckCircle2 className="w-3.5 h-3.5" /> : p.sequenceOrder}
                             </span>
-                            <div className="min-w-0">
-                              <p className="text-sm font-bold text-[#0F172A] truncate">
-                                Passenger {p.sequenceOrder} · {p.name}
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-bold text-[#0F172A] break-words">
+                                {p.name}
                               </p>
-                              <p className="text-xs text-slate-600 flex items-center gap-1 mt-0.5">
-                                <MapPin className="w-3 h-3 text-[#0284C7] shrink-0" />
-                                <span className="truncate">
+                              <p className="text-xs text-slate-600 flex items-start gap-1 mt-0.5">
+                                <MapPin className="w-3.5 h-3.5 text-[#0284C7] shrink-0 mt-0.5" />
+                                <span className="break-words">
                                   {p.pickupLocation}
                                   {p.pickupLandmark ? ` (${p.pickupLandmark})` : ''}
                                 </span>
                               </p>
-                              <a
-                                href={`tel:${p.mobile}`}
-                                className="inline-flex items-center gap-1 text-[11px] font-mono-num font-semibold text-[#0284C7] hover:underline mt-1"
-                              >
-                                <Phone className="w-3 h-3" />
-                                {p.mobile}
-                              </a>
                             </div>
                           </div>
 
-                          <div className="shrink-0">
-                            {picked ? (
-                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-100 rounded-xl">
-                                <UserCheck className="w-3.5 h-3.5" />
-                                Passenger {p.sequenceOrder} Picked
-                              </span>
-                            ) : isProvider && !isTerminal ? (
-                              <motion.button
-                                whileHover={{ y: -1 }}
-                                whileTap={{ scale: 0.97 }}
-                                type="button"
-                                disabled={busyAction === busyKey}
-                                onClick={() => handleMarkPassengerPicked(p)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#0284C7] rounded-xl shadow-xs hover:brightness-110 disabled:opacity-50"
-                              >
-                                <UserCheck className="w-3.5 h-3.5" />
-                                {busyAction === busyKey ? 'Marking...' : 'Mark Picked'}
-                              </motion.button>
-                            ) : (
-                              <span className="text-xs font-medium text-slate-500">
-                                Pending Pickup
-                              </span>
-                            )}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                            <a
+                              href={`tel:${p.mobile}`}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-50 text-[#0284C7] border border-sky-200/80 text-xs font-mono-num font-semibold hover:bg-sky-100 transition-colors"
+                            >
+                              <Phone className="w-3.5 h-3.5 shrink-0" />
+                              <span>{p.mobile}</span>
+                              <span className="font-sans font-bold">· Call</span>
+                            </a>
+
+                            <div className="shrink-0">
+                              {picked ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-100 rounded-lg">
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                  Picked
+                                </span>
+                              ) : isProvider && !isTerminal ? (
+                                <motion.button
+                                  whileHover={{ y: -1 }}
+                                  whileTap={{ scale: 0.97 }}
+                                  type="button"
+                                  disabled={busyAction === busyKey}
+                                  onClick={() => handleMarkPassengerPicked(p)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#0284C7] rounded-lg shadow-xs hover:brightness-110 disabled:opacity-50 whitespace-nowrap"
+                                >
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                  {busyAction === busyKey ? 'Marking...' : 'Mark Picked'}
+                                </motion.button>
+                              ) : (
+                                <span className="text-xs font-medium text-slate-500">
+                                  Pending Pickup
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       );

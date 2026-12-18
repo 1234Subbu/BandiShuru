@@ -632,6 +632,16 @@ service cloud.firestore {
                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
               ) ||
               (
+                isVerifiedMember() &&
+                existing().status in ['open', 'offers_received'] &&
+                !('acceptedOfferId' in existing()) &&
+                !('assignedProviderUid' in existing()) &&
+                incoming().status == 'assigned' &&
+                incoming().assignedProviderUid == request.auth.uid &&
+                isValidId(incoming().acceptedOfferId) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedOfferId', 'assignedProviderUid', 'updatedAt'])
+              ) ||
+              (
                 'assignedProviderUid' in existing() &&
                 isOwner(existing().assignedProviderUid) &&
                 existing().status in ['assigned', 'in_progress'] &&
@@ -723,8 +733,10 @@ service cloud.firestore {
             isVerifiedMember() &&
             incoming().providerUid == request.auth.uid &&
             incoming().posterUid == get(/databases/$(database)/documents/ride_requirements/$(incoming().rideId)).data.posterUid &&
-            incoming().providerUid != incoming().posterUid &&
-            incoming().status == 'Pending'
+            (
+              (incoming().providerUid != incoming().posterUid && incoming().status == 'Pending') ||
+              (incoming().status == 'Accepted' && !('acceptedOfferId' in get(/databases/$(database)/documents/ride_requirements/$(incoming().rideId)).data))
+            )
           )
         );
       allow update: if isValidId(offerId)
@@ -761,7 +773,14 @@ service cloud.firestore {
         && incoming().id == assignmentId
         && incoming().createdAt == request.time
         && exists(/databases/$(database)/documents/ride_requirements/$(incoming().rideId))
-        && (isAdmin() || (isVerifiedMember() && incoming().posterUid == request.auth.uid));
+        && (
+          isAdmin() ||
+          (
+            isVerifiedMember() &&
+            get(/databases/$(database)/documents/ride_requirements/$(incoming().rideId)).data.posterUid == incoming().posterUid &&
+            (incoming().posterUid == request.auth.uid || incoming().providerUid == request.auth.uid)
+          )
+        );
       allow update: if isAdmin() && isValidId(assignmentId) && isValidRideAssignment(incoming());
       allow delete: if isAdmin() && isValidId(assignmentId);
     }
@@ -775,7 +794,15 @@ service cloud.firestore {
         && incoming().id == tripId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isAdmin() || (isVerifiedMember() && incoming().posterUid == request.auth.uid));
+        && exists(/databases/$(database)/documents/ride_requirements/$(incoming().rideId))
+        && (
+          isAdmin() ||
+          (
+            isVerifiedMember() &&
+            get(/databases/$(database)/documents/ride_requirements/$(incoming().rideId)).data.posterUid == incoming().posterUid &&
+            (incoming().posterUid == request.auth.uid || incoming().providerUid == request.auth.uid)
+          )
+        );
       allow update: if isValidId(tripId)
         && isValidTrip(incoming())
         && incoming().id == existing().id
@@ -833,7 +860,15 @@ service cloud.firestore {
         && incoming().id == paymentId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isAdmin() || (isVerifiedMember() && incoming().posterUid == request.auth.uid));
+        && exists(/databases/$(database)/documents/ride_requirements/$(incoming().rideId))
+        && (
+          isAdmin() ||
+          (
+            isVerifiedMember() &&
+            get(/databases/$(database)/documents/ride_requirements/$(incoming().rideId)).data.posterUid == incoming().posterUid &&
+            (incoming().posterUid == request.auth.uid || incoming().providerUid == request.auth.uid)
+          )
+        );
       allow update: if isValidId(paymentId)
         && isValidPaymentRecord(incoming())
         && incoming().id == existing().id
