@@ -1,0 +1,6 @@
+{
+  "name": "BandiShuru",
+  "description": "BandiShuru B2B vehicle sharing, passenger requirements, and fleet coordination platform connecting travel agency supervisors, fleet owners, and independent drivers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

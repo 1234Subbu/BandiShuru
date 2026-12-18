@@ -1,0 +1,466 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered Bandishuru account with role and verification status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "mobile": { "type": "string", "minLength": 7, "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["supervisor", "driver", "admin"] },
+        "verificationStatus": { "type": "string", "enum": ["pending", "verified", "rejected", "suspended"] },
+        "agencyId": { "type": "string", "maxLength": 128 },
+        "agencyName": { "type": "string", "maxLength": 160 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "mobile", "email", "role", "verificationStatus", "createdAt", "updatedAt"]
+    },
+    "Agency": {
+      "title": "Agency",
+      "description": "Travel agency or fleet company registered on the network.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 100 },
+        "registrationNumber": { "type": "string", "maxLength": 80 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "verificationStatus": { "type": "string", "enum": ["pending", "verified", "rejected", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "city", "state", "ownerUid", "verificationStatus", "createdAt", "updatedAt"]
+    },
+    "AgencyMember": {
+      "title": "AgencyMember",
+      "description": "Supervisor membership link to a travel agency.",
+      "type": "object",
+      "properties": {
+        "agencyId": { "type": "string", "maxLength": 128 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "roleTitle": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["agencyId", "userUid", "roleTitle", "status", "createdAt"]
+    },
+    "DriverProfile": {
+      "title": "DriverProfile",
+      "description": "Independent driver credentials and experience record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "mobile": { "type": "string", "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 160 },
+        "residentialCity": { "type": "string", "maxLength": 100 },
+        "licenceNumber": { "type": "string", "maxLength": 64 },
+        "experienceYears": { "type": "number" },
+        "licenceDocumentRef": { "type": "string", "maxLength": 300 },
+        "verificationStatus": { "type": "string", "enum": ["pending", "verified", "rejected", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "mobile", "residentialCity", "experienceYears", "verificationStatus", "createdAt", "updatedAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Registered passenger vehicle owned or operated by a verified provider.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "registrationNumber": { "type": "string", "maxLength": 32 },
+        "model": { "type": "string", "maxLength": 100 },
+        "vehicleType": { "type": "string", "enum": ["Hatchback", "Sedan", "SUV", "MUV", "Tempo Traveller", "Bus", "Other"] },
+        "seatingCapacity": { "type": "number" },
+        "availabilityStatus": { "type": "string", "enum": ["Available", "On Trip", "Unavailable", "Under Maintenance"] },
+        "rcNumber": { "type": "string", "maxLength": 64 },
+        "insuranceInfo": { "type": "string", "maxLength": 160 },
+        "permitInfo": { "type": "string", "maxLength": 160 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "verificationStatus": { "type": "string", "enum": ["pending", "verified", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "registrationNumber", "model", "vehicleType", "seatingCapacity", "availabilityStatus", "verificationStatus", "createdAt", "updatedAt"]
+    },
+    "VehicleDocument": {
+      "title": "VehicleDocument",
+      "description": "Compliance document metadata for a registered vehicle.",
+      "type": "object",
+      "properties": {
+        "vehicleId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "docType": { "type": "string", "enum": ["RC", "Insurance", "Permit", "Fitness", "Licence"] },
+        "docNumber": { "type": "string", "maxLength": 80 },
+        "expiryDate": { "type": "string", "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vehicleId", "ownerUid", "docType", "docNumber", "createdAt"]
+    },
+    "RideRequirement": {
+      "title": "RideRequirement",
+      "description": "Level 1 ride requirement summary without individual passenger PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "rideCode": { "type": "string", "maxLength": 32 },
+        "posterUid": { "type": "string", "maxLength": 128 },
+        "agencyId": { "type": "string", "maxLength": 128 },
+        "agencyName": { "type": "string", "maxLength": 160 },
+        "supervisorName": { "type": "string", "maxLength": 120 },
+        "supervisorMobile": { "type": "string", "maxLength": 24 },
+        "startingCity": { "type": "string", "maxLength": 100 },
+        "destinationCity": { "type": "string", "maxLength": 100 },
+        "mainPickupLocation": { "type": "string", "maxLength": 200 },
+        "finalDropLocation": { "type": "string", "maxLength": 200 },
+        "travelDate": { "type": "string", "maxLength": 32 },
+        "reportingTime": { "type": "string", "maxLength": 32 },
+        "expectedArrivalTime": { "type": "string", "maxLength": 32 },
+        "passengerCount": { "type": "number" },
+        "vehiclesRequired": { "type": "number" },
+        "vehicleType": { "type": "string", "enum": ["Hatchback", "Sedan", "SUV", "MUV", "Tempo Traveller", "Bus", "Other"] },
+        "luggageRequirements": { "type": "string", "maxLength": 300 },
+        "specialInstructions": { "type": "string", "maxLength": 600 },
+        "paymentType": { "type": "string", "enum": ["Spot payment", "Later payment", "Online payment", "Negotiable"] },
+        "expectedPaymentAmount": { "type": "number" },
+        "paymentNotes": { "type": "string", "maxLength": 400 },
+        "paymentResponsibility": { "type": "string", "maxLength": 160 },
+        "consentConfirmed": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["open", "offers_received", "assigned", "completed", "cancelled"] },
+        "acceptedOfferId": { "type": "string", "maxLength": 128 },
+        "assignedProviderUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "rideCode", "posterUid", "agencyName", "supervisorName", "supervisorMobile", "startingCity", "destinationCity", "mainPickupLocation", "finalDropLocation", "travelDate", "reportingTime", "passengerCount", "vehiclesRequired", "vehicleType", "paymentType", "expectedPaymentAmount", "consentConfirmed", "status", "createdAt", "updatedAt"]
+    },
+    "Passenger": {
+      "title": "Passenger",
+      "description": "Level 2 individual passenger record under a ride requirement.",
+      "type": "object",
+      "properties": {
+        "rideId": { "type": "string", "maxLength": 128 },
+        "posterUid": { "type": "string", "maxLength": 128 },
+        "sequenceOrder": { "type": "number" },
+        "name": { "type": "string", "maxLength": 120 },
+        "mobile": { "type": "string", "maxLength": 24 },
+        "pickupLocation": { "type": "string", "maxLength": 240 },
+        "dropLocation": { "type": "string", "maxLength": 240 },
+        "pickupLandmark": { "type": "string", "maxLength": 200 },
+        "instructions": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rideId", "posterUid", "sequenceOrder", "name", "mobile", "pickupLocation", "dropLocation", "createdAt"]
+    },
+    "PassengerPickupLocation": {
+      "title": "PassengerPickupLocation",
+      "description": "Ordered route stop for a ride requirement.",
+      "type": "object",
+      "properties": {
+        "rideId": { "type": "string", "maxLength": 128 },
+        "posterUid": { "type": "string", "maxLength": 128 },
+        "passengerName": { "type": "string", "maxLength": 120 },
+        "locationName": { "type": "string", "maxLength": 240 },
+        "landmark": { "type": "string", "maxLength": 200 },
+        "stopOrder": { "type": "number" },
+        "stopType": { "type": "string", "enum": ["origin", "pickup", "destination"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rideId", "posterUid", "locationName", "stopOrder", "stopType", "createdAt"]
+    },
+    "VehicleOffer": {
+      "title": "VehicleOffer",
+      "description": "Vehicle availability offer submitted for a ride requirement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "rideId": { "type": "string", "maxLength": 128 },
+        "rideCode": { "type": "string", "maxLength": 32 },
+        "posterUid": { "type": "string", "maxLength": 128 },
+        "providerUid": { "type": "string", "maxLength": 128 },
+        "providerName": { "type": "string", "maxLength": 160 },
+        "accountType": { "type": "string", "enum": ["Agency", "Independent Driver"] },
+        "vehicleId": { "type": "string", "maxLength": 128 },
+        "vehicleType": { "type": "string", "maxLength": 64 },
+        "registrationNumber": { "type": "string", "maxLength": 32 },
+        "vehicleModel": { "type": "string", "maxLength": 100 },
+        "driverName": { "type": "string", "maxLength": 120 },
+        "driverContact": { "type": "string", "maxLength": 24 },
+        "availableSeats": { "type": "number" },
+        "expectedAmount": { "type": "number" },
+        "availabilityConfirmed": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["Pending", "Accepted", "Rejected", "Withdrawn"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "rideId", "rideCode", "posterUid", "providerUid", "providerName", "accountType", "vehicleType", "registrationNumber", "vehicleModel", "driverName", "driverContact", "availableSeats", "expectedAmount", "availabilityConfirmed", "status", "createdAt", "updatedAt"]
+    },
+    "RideAssignment": {
+      "title": "RideAssignment",
+      "description": "Confirmed assignment linking one ride requirement to one accepted offer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "rideId": { "type": "string", "maxLength": 128 },
+        "offerId": { "type": "string", "maxLength": 128 },
+        "posterUid": { "type": "string", "maxLength": 128 },
+        "providerUid": { "type": "string", "maxLength": 128 },
+        "vehicleRegistration": { "type": "string", "maxLength": 32 },
+        "driverName": { "type": "string", "maxLength": 120 },
+        "driverContact": { "type": "string", "maxLength": 24 },
+        "agreedAmount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "rideId", "offerId", "posterUid", "providerUid", "vehicleRegistration", "driverName", "driverContact", "agreedAmount", "createdAt"]
+    },
+    "Trip": {
+      "title": "Trip",
+      "description": "Operational trip record tracking execution milestones.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "rideId": { "type": "string", "maxLength": 128 },
+        "rideCode": { "type": "string", "maxLength": 32 },
+        "assignmentId": { "type": "string", "maxLength": 128 },
+        "posterUid": { "type": "string", "maxLength": 128 },
+        "providerUid": { "type": "string", "maxLength": 128 },
+        "agencyName": { "type": "string", "maxLength": 160 },
+        "providerName": { "type": "string", "maxLength": 160 },
+        "routeSummary": { "type": "string", "maxLength": 240 },
+        "travelDate": { "type": "string", "maxLength": 32 },
+        "reportingTime": { "type": "string", "maxLength": 32 },
+        "vehicleRegistration": { "type": "string", "maxLength": 32 },
+        "driverName": { "type": "string", "maxLength": 120 },
+        "driverContact": { "type": "string", "maxLength": 24 },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Requirement Posted",
+            "Waiting for Vehicle",
+            "Offers Received",
+            "Vehicle Assigned",
+            "Driver Assigned",
+            "Trip Confirmed",
+            "Driver Reached Pickup",
+            "Passengers Picked Up",
+            "Trip Started",
+            "Trip Completed",
+            "Cancelled"
+          ]
+        },
+        "cancellationReason": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "rideId", "rideCode", "assignmentId", "posterUid", "providerUid", "routeSummary", "travelDate", "reportingTime", "status", "createdAt", "updatedAt"]
+    },
+    "TripStatusHistory": {
+      "title": "TripStatusHistory",
+      "description": "Timestamped status change entry for a trip.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 300 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "status", "updatedByUid", "updatedByName", "createdAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Direct B2B payment settlement record between agency and vehicle provider.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "rideId": { "type": "string", "maxLength": 128 },
+        "rideCode": { "type": "string", "maxLength": 32 },
+        "tripId": { "type": "string", "maxLength": 128 },
+        "posterUid": { "type": "string", "maxLength": 128 },
+        "providerUid": { "type": "string", "maxLength": 128 },
+        "requestingAgency": { "type": "string", "maxLength": 160 },
+        "providingEntity": { "type": "string", "maxLength": 160 },
+        "agreedAmount": { "type": "number" },
+        "paymentType": { "type": "string", "enum": ["Spot payment", "Later payment", "Online payment", "Negotiable"] },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Pending", "Partially Paid", "Paid", "Disputed"] },
+        "settlementDate": { "type": "string", "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "rideId", "rideCode", "posterUid", "providerUid", "requestingAgency", "providingEntity", "agreedAmount", "paymentType", "status", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app operational notification for a specific user.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "maxLength": 48 },
+        "relatedRideId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "title", "message", "category", "read", "createdAt"]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Reported issue or inaccurate ride requirement submission.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "reporterName": { "type": "string", "maxLength": 120 },
+        "rideId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 800 },
+        "status": { "type": "string", "enum": ["open", "investigating", "resolved", "dismissed"] },
+        "adminNotes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterUid", "reporterName", "category", "description", "status", "createdAt", "updatedAt"]
+    },
+    "UserVerification": {
+      "title": "UserVerification",
+      "description": "Verification workflow request for supervisor or driver onboarding.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["supervisor", "driver"] },
+        "summary": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "verified", "rejected", "suspended"] },
+        "reviewNotes": { "type": "string", "maxLength": 300 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "role", "status", "submittedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Audit log for platform actions and passenger contact access.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "maxLength": 32 },
+        "action": { "type": "string", "maxLength": 100 },
+        "entityType": { "type": "string", "maxLength": 48 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "action", "entityType", "entityId", "createdAt"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Configurable platform brand and contact settings.",
+      "type": "object",
+      "properties": {
+        "brandName": { "type": "string", "maxLength": 80 },
+        "supportEmail": { "type": "string", "maxLength": 160 },
+        "supportPhone": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brandName", "supportEmail", "supportPhone"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User account profiles with role and verification status."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Trusted administrator directory."
+    },
+    "/agencies/{agencyId}": {
+      "schema": { "$ref": "#/entities/Agency" },
+      "description": "Registered travel agencies."
+    },
+    "/agency_members/{memberId}": {
+      "schema": { "$ref": "#/entities/AgencyMember" },
+      "description": "Agency supervisor memberships."
+    },
+    "/driver_profiles/{driverId}": {
+      "schema": { "$ref": "#/entities/DriverProfile" },
+      "description": "Independent driver profiles and licence details."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Registered fleet and driver vehicles."
+    },
+    "/vehicle_documents/{docId}": {
+      "schema": { "$ref": "#/entities/VehicleDocument" },
+      "description": "Vehicle RC, insurance, and permit documents."
+    },
+    "/ride_requirements/{rideId}": {
+      "schema": { "$ref": "#/entities/RideRequirement" },
+      "description": "Level 1 ride requirement postings."
+    },
+    "/ride_requirements/{rideId}/passengers/{passengerId}": {
+      "schema": { "$ref": "#/entities/Passenger" },
+      "description": "Level 2 individual passenger contact and pickup records."
+    },
+    "/ride_requirements/{rideId}/pickup_locations/{stopId}": {
+      "schema": { "$ref": "#/entities/PassengerPickupLocation" },
+      "description": "Ordered pickup stops for a ride requirement."
+    },
+    "/vehicle_offers/{offerId}": {
+      "schema": { "$ref": "#/entities/VehicleOffer" },
+      "description": "Submitted vehicle offers on open ride requirements."
+    },
+    "/ride_assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/RideAssignment" },
+      "description": "Confirmed ride assignments."
+    },
+    "/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/Trip" },
+      "description": "Assigned trips and real-time operational progress."
+    },
+    "/trips/{tripId}/status_history/{historyId}": {
+      "schema": { "$ref": "#/entities/TripStatusHistory" },
+      "description": "Chronological trip status history."
+    },
+    "/payment_records/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "B2B payment settlement agreements."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Per-user operational notifications."
+    },
+    "/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/Complaint" },
+      "description": "Platform complaints and inaccuracy reports."
+    },
+    "/user_verifications/{verificationId}": {
+      "schema": { "$ref": "#/entities/UserVerification" },
+      "description": "Verification queue for pending supervisors and drivers."
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Audit and PII access logs."
+    },
+    "/platform_config/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Configurable brand and support configuration."
+    }
+  }
+}
