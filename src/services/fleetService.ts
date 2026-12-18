@@ -1340,8 +1340,8 @@ export async function acceptVehicleOffer(input: {
     // 8. Notify accepted provider & rejected providers
     await createNotification({
       recipientUid: offer.providerUid,
-      title: `Offer Accepted for ${ride.rideCode}`,
-      message: `${ride.agencyName} accepted your offer (${offer.registrationNumber}) for ${ride.startingCity} to ${ride.destinationCity} on ${ride.travelDate}.`,
+      title: `Offer Accepted · ${ride.mainPickupLocation} → ${ride.finalDropLocation}`,
+      message: `${ride.agencyName} accepted your offer (${offer.registrationNumber}) for ${ride.mainPickupLocation} to ${ride.finalDropLocation} on ${ride.travelDate}.`,
       category: 'offer_accepted',
       relatedRideId: ride.id,
     });
@@ -1349,8 +1349,8 @@ export async function acceptVehicleOffer(input: {
     for (const comp of rejectedOffers) {
       await createNotification({
         recipientUid: comp.providerUid,
-        title: `Requirement Assigned (${ride.rideCode})`,
-        message: `${ride.rideCode} has been assigned to another vehicle provider and is no longer open.`,
+        title: `Not Assigned · ${ride.mainPickupLocation} → ${ride.finalDropLocation}`,
+        message: `You were not assigned for ${ride.mainPickupLocation} → ${ride.finalDropLocation} on ${ride.travelDate}. This ride has been assigned to another vehicle.`,
         category: 'offer_closed',
         relatedRideId: ride.id,
       });

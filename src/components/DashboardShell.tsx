@@ -103,7 +103,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     currentUser.role === 'admin' && isAuthorizedAdminEmail(currentUser.email);
 
   const [section, setSection] = useState<NavSection>(initialSection || 'overview');
-  const [myRidesTab, setMyRidesTab] = useState<MyRidesTab>('posted');
+  const [myRidesTab, setMyRidesTab] = useState<MyRidesTab>('assigned_trips');
   const [profileTab, setProfileTab] = useState<ProfileTab>('account');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -507,7 +507,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
               <button
                 type="button"
-                onClick={() => setSection('my_rides')}
+                onClick={() => {
+                  setMyRidesTab('assigned_trips');
+                  setSection('my_rides');
+                }}
                 className={`relative z-10 px-3.5 py-1.5 text-sm font-medium rounded-lg whitespace-nowrap shrink-0 ${
                   section === 'my_rides'
                     ? 'text-[#0A192F] font-semibold'
@@ -789,6 +792,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setMyRidesTab('assigned_trips');
                   setSection('my_rides');
                   setMobileMenuOpen(false);
                 }}
@@ -1197,15 +1201,15 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               <div className="surface-card rounded-2xl p-1.5 flex items-center gap-1 overflow-x-auto">
                 {(
                   [
+                    {
+                      id: 'assigned_trips',
+                      label: `Assigned Trips (${activeTripsCount})`,
+                    },
                     { id: 'posted', label: `My Posted Rides (${myPostedRides.length})` },
                     { id: 'my_offers', label: `My Offers (${myOffers.length})` },
                     {
                       id: 'accepted',
                       label: `Accepted Offers (${uniqueAcceptedOffers.length})`,
-                    },
-                    {
-                      id: 'assigned_trips',
-                      label: `Assigned Trips (${activeTripsCount})`,
                     },
                     {
                       id: 'completed_trips',
