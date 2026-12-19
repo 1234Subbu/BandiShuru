@@ -75,7 +75,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     const byKey = new Map<string, { key: string; label: string; items: AppNotification[] }>();
 
     for (const item of notifications) {
-      if (item.category === 'referral_bound') continue;
+      if (item.category === 'referral_bound' || item.category === 'push_subscription') continue;
       const { key, label } = getDateGroupInfo(parseNotificationDate(item.createdAt));
       let group = byKey.get(key);
       if (!group) {
@@ -89,7 +89,9 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     return groups;
   }, [notifications]);
 
-  const visibleNotifications = notifications.filter((n) => n.category !== 'referral_bound');
+  const visibleNotifications = notifications.filter(
+    (n) => n.category !== 'referral_bound' && n.category !== 'push_subscription'
+  );
 
   return (
     <div className="max-w-4xl space-y-6">

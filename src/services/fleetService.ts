@@ -50,6 +50,7 @@ import {
   VerificationStatus,
 } from '../types/fleet';
 import { DEFAULT_BRAND_CONFIG, type BrandConfig } from '../config/brand';
+import { triggerBackgroundPush } from '../lib/webPush';
 
 export const AUTHORIZED_ADMIN_EMAIL = 'byagaribalaraju7@gmail.com';
 export const BOOTSTRAP_ADMIN_EMAIL = AUTHORIZED_ADMIN_EMAIL;
@@ -1001,6 +1002,14 @@ export async function createRideRequirement(input: {
 
     await batch.commit();
 
+    void triggerBackgroundPush({
+      title: `New Ride Posted · ${input.mainPickupLocation.trim()} → ${input.finalDropLocation.trim()}`,
+      body: `${input.vehicleType} · ${input.travelDate} ${input.reportingTime} · ₹${input.expectedPaymentAmount}`,
+      url: '/?section=overview',
+      tag: `ride-new-${rideId}`,
+      targetRole: 'driver',
+    });
+
     await logActivity({
       actorUid: input.poster.uid,
       actorName: input.poster.fullName,
@@ -1632,6 +1641,14 @@ export async function acceptRideDirectly(input: {
       relatedRideId: ride.id,
     });
 
+    void triggerBackgroundPush({
+      title: `Ride Accepted · ${ride.mainPickupLocation} → ${ride.finalDropLocation}`,
+      body: `Driver ${driverName} accepted your ride.`,
+      url: `/?ride=${encodeURIComponent(ride.id)}`,
+      tag: `ride-${ride.id}`,
+      recipientUids: [ride.posterUid],
+    });
+
     await logActivity({
       actorUid: driver.uid,
       actorName: driverName,
@@ -1878,6 +1895,14 @@ export async function updateTripProgress(input: {
       category: 'trip_status',
     });
 
+    void triggerBackgroundPush({
+      title: `${newStatus} · ${routeArrow}`,
+      body: milestoneMessage,
+      url: `/?ride=${encodeURIComponent(trip.rideId)}`,
+      tag: `ride-${trip.rideId}`,
+      recipientUids: [trip.posterUid],
+    });
+
     await logActivity({
       actorUid: actor.uid,
       actorName: actor.fullName,
@@ -1936,6 +1961,14 @@ export async function markPassengerPickedUp(input: {
         400
       ),
       category: 'trip_status',
+    });
+
+    void triggerBackgroundPush({
+      title: `Employee #${passenger.sequenceOrder} Picked · ${routeArrow}`,
+      body: `${actor.fullName} picked up ${passenger.name} at ${passenger.pickupLocation}.`,
+      url: `/?ride=${encodeURIComponent(trip.rideId)}`,
+      tag: `ride-${trip.rideId}`,
+      recipientUids: [trip.posterUid],
     });
 
     await logActivity({
@@ -2191,6 +2224,24 @@ export async function submitComplaint(input: {
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `complaints/${id}`);
   }
+}
+
+export async function savePushSubscription(
+  user: AppUser,
+  subscriptionJson: Record<string, unknown>
+): Promise<void> {
+  const serialized = JSON.stringify(subscriptionJson);
+  const safeMsg = serialized.slice(0, 398);
+  const docId = `pushsub_${user.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40)}`;
+  await setDoc(doc(db, 'notifications', docId), {
+    recipientUid: user.uid,
+    title: 'Push Subscription',
+    message: safeMsg,
+    category: 'push_subscription',
+    relatedRideId: user.uid,
+    read: true,
+    createdAt: serverTimestamp(),
+  });
 }
 
 // ------------------------------------------------------------------

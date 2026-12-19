@@ -1,0 +1,207 @@
+import webpush from 'web-push';
+
+const DEFAULT_DATABASE_ID = 'ai-studio-e8708cfa-2e08-44d9-8b7c-10f38e9732d5';
+
+async function getAdminFirestore() {
+  const rawServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!rawServiceAccount) return null;
+
+  let serviceAccount;
+  try {
+    serviceAccount = JSON.parse(rawServiceAccount);
+  } catch {
+    console.warn('Invalid FIREBASE_SERVICE_ACCOUNT_JSON env var.');
+    return null;
+  }
+
+  try {
+    const [{ initializeApp, getApps, cert }, { getFirestore }] = await Promise.all([
+      import('firebase-admin/app'),
+      import('firebase-admin/firestore'),
+    ]);
+    const app = getApps().length
+      ? getApps()[0]
+      : initializeApp({ credential: cert(serviceAccount) });
+    const databaseId = process.env.FIRESTORE_DATABASE_ID || DEFAULT_DATABASE_ID;
+    return getFirestore(app, databaseId);
+  } catch (err) {
+    console.warn('firebase-admin unavailable for server-side lookup:', err?.message || err);
+    return null;
+  }
+}
+
+function parseSubscriptionJson(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object' && raw.endpoint) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.endpoint ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export default async function handler(req, res) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return res.status(405).json({ error: 'Method Not Allowed' });
+  }
+
+  const publicKey = process.env.VAPID_PUBLIC_KEY;
+  const privateKey = process.env.VAPID_PRIVATE_KEY;
+  const subject = process.env.VAPID_SUBJECT || 'mailto:support@bandishuru.example';
+
+  if (!publicKey || !privateKey) {
+    return res.status(200).json({
+      sent: 0,
+      failed: 0,
+      cleanedUp: 0,
+      skipped: true,
+      reason: 'VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY not configured on server.',
+    });
+  }
+
+  webpush.setVapidDetails(subject, publicKey, privateKey);
+
+  const {
+    userIds,
+    recipientUids,
+    targetRole,
+    role,
+    title,
+    body,
+    url,
+    tag,
+    unreadCount,
+    subscriptions = [],
+  } = req.body || {};
+
+  const targetUids = Array.from(
+    new Set([
+      ...(Array.isArray(userIds) ? userIds : []),
+      ...(Array.isArray(recipientUids) ? recipientUids : []),
+    ].filter((id) => typeof id === 'string' && id.trim().length > 0))
+  );
+  const resolvedRole =
+    typeof targetRole === 'string'
+      ? targetRole
+      : typeof role === 'string'
+      ? role
+      : null;
+
+  /** @type {Array<{ docId?: string; subscription: Record<string, unknown> }>} */
+  const targets = [];
+
+  // 1. Include any directly passed subscription objects
+  if (Array.isArray(subscriptions)) {
+    for (const item of subscriptions) {
+      const sub = parseSubscriptionJson(item);
+      if (sub) targets.push({ subscription: sub });
+    }
+  }
+
+  // 2. Look up matching pushsub_* documents in Firestore when Admin SDK is configured
+  const db = await getAdminFirestore();
+  if (db) {
+    try {
+      let uidSet = new Set(targetUids);
+
+      if (uidSet.size === 0 && resolvedRole && resolvedRole !== 'all') {
+        const usersSnap = await db
+          .collection('users')
+          .where('role', '==', resolvedRole)
+          .limit(200)
+          .get();
+        usersSnap.forEach((docSnap) => uidSet.add(docSnap.id));
+      }
+
+      if (uidSet.size > 0) {
+        const subSnap = await db
+          .collection('notifications')
+          .where('category', '==', 'push_subscription')
+          .limit(500)
+          .get();
+        subSnap.forEach((docSnap) => {
+          const data = docSnap.data() || {};
+          if (!uidSet.has(data.recipientUid)) return;
+          const sub = parseSubscriptionJson(data.message);
+          if (sub) targets.push({ docId: docSnap.id, subscription: sub });
+        });
+      } else if (resolvedRole === 'all') {
+        const subSnap = await db
+          .collection('notifications')
+          .where('category', '==', 'push_subscription')
+          .limit(500)
+          .get();
+        subSnap.forEach((docSnap) => {
+          const data = docSnap.data() || {};
+          const sub = parseSubscriptionJson(data.message);
+          if (sub) targets.push({ docId: docSnap.id, subscription: sub });
+        });
+      }
+    } catch (err) {
+      console.error('Failed to query push subscriptions from Firestore:', err);
+    }
+  }
+
+  // Deduplicate by endpoint so a device never gets duplicate alerts
+  const seenEndpoints = new Set();
+  const uniqueTargets = targets.filter((t) => {
+    const ep = String(t.subscription.endpoint || '');
+    if (!ep || seenEndpoints.has(ep)) return false;
+    seenEndpoints.add(ep);
+    return true;
+  });
+
+  if (uniqueTargets.length === 0) {
+    return res.status(200).json({
+      sent: 0,
+      failed: 0,
+      cleanedUp: 0,
+      skipped: true,
+      reason: 'No matching push subscriptions found.',
+    });
+  }
+
+  const payload = JSON.stringify({
+    title: title || 'BandiShuru',
+    body: body || 'You have a new ride update.',
+    url: url || '/?section=notifications',
+    tag: tag || 'bandishuru-alert',
+    unreadCount: typeof unreadCount === 'number' ? unreadCount : 1,
+  });
+
+  const results = await Promise.allSettled(
+    uniqueTargets.map((entry) => webpush.sendNotification(entry.subscription, payload))
+  );
+
+  let sent = 0;
+  let failed = 0;
+  let cleanedUp = 0;
+  const expiredDocIds = [];
+
+  results.forEach((result, idx) => {
+    if (result.status === 'fulfilled') {
+      sent += 1;
+    } else {
+      failed += 1;
+      const statusCode = result.reason?.statusCode;
+      if ((statusCode === 410 || statusCode === 404) && uniqueTargets[idx]?.docId) {
+        expiredDocIds.push(uniqueTargets[idx].docId);
+      }
+    }
+  });
+
+  // Automatically delete expired/invalid subscriptions (410 Gone / 404 Not Found)
+  if (db && expiredDocIds.length > 0) {
+    const deletions = await Promise.allSettled(
+      expiredDocIds.map((docId) => db.collection('notifications').doc(docId).delete())
+    );
+    cleanedUp = deletions.filter((d) => d.status === 'fulfilled').length;
+  }
+
+  return res.status(200).json({ sent, failed, cleanedUp });
+}

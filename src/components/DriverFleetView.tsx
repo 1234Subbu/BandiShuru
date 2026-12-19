@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CarFront, CheckCircle2, FileText, Plus, Trash2, UserCircle } from 'lucide-react';
+import { getPushPermissionState, subscribeUserToPush } from '../lib/webPush';
 import {
   VEHICLE_TYPES,
   type AppUser,
@@ -16,6 +17,7 @@ import {
   deleteVehicle,
   getDriverProfile,
   getMyVehicleDocuments,
+  savePushSubscription,
   updateDriverProfile,
   updateOwnUserProfile,
   updateVehicle,
@@ -353,6 +355,27 @@ export const DriverFleetView: React.FC<DriverFleetViewProps> = ({
                 </div>
               </div>
             )}
+
+            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs">
+                <p className="font-semibold text-[#0F172A]">🔔 Background Push Alerts</p>
+                <p className="text-[11px] text-slate-500">
+                  {getPushPermissionState() === 'granted'
+                    ? 'Notifications enabled on this device.'
+                    : 'Get lock-screen ride alerts with sound.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await subscribeUserToPush(currentUser, savePushSubscription);
+                  setBanner(res.message);
+                }}
+                className="px-3 py-1.5 text-xs font-semibold text-[#0284C7] bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
+              >
+                {getPushPermissionState() === 'granted' ? 'Alerts Active' : 'Enable Push Alerts'}
+              </button>
+            </div>
 
             <div className="pt-1">
               <motion.button

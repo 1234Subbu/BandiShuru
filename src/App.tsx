@@ -15,7 +15,7 @@ import type { AppUser } from './types/fleet';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthPortal } from './components/AuthPortal';
 import { DashboardShell } from './components/DashboardShell';
-import { BrandMark, BrandWordmark } from './components/BrandMark';
+import { SplashScreen } from './components/SplashScreen';
 
 export default function App() {
   const [brand, setBrand] = useState<BrandConfig>(DEFAULT_BRAND_CONFIG);
@@ -86,28 +86,15 @@ export default function App() {
     }
   }, [authReady, loadingProfile, isAdminUser]);
 
-  if (!authReady || loadingProfile) {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="flex flex-col items-center gap-4">
-          <div className="relative flex items-center justify-center">
-            <BrandMark size="xl" brandName={brand.brandName} className="shadow-lg shadow-sky-950/15" />
-          </div>
-          <div className="text-center space-y-1">
-            <p className="font-display text-lg font-extrabold tracking-[-0.025em] text-[#0A192F]">
-              <BrandWordmark brandName={brand.brandName} tone="light" />
-            </p>
-            <p className="text-xs text-slate-500">Preparing {brand.brandName} workspace...</p>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const isLoading = !authReady || loadingProfile;
 
   return (
     <MotionConfig reducedMotion="user">
       <ErrorBoundary>
-        {isAuthorizedDashboardUser ? (
+        <SplashScreen brandName={brand.brandName} hold={isLoading} />
+        {isLoading ? (
+          <div className="min-h-screen bg-[#0A192F]" />
+        ) : isAuthorizedDashboardUser ? (
           <DashboardShell
             brand={brand}
             currentUser={appUser}

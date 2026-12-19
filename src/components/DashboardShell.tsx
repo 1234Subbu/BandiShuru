@@ -42,6 +42,7 @@ import {
   isAuthorizedAdminEmail,
   markNotificationsRead,
   rejectVehicleOffer,
+  savePushSubscription,
   subscribeAvailableRides,
   subscribeMyPostedRides,
   subscribeNotifications,
@@ -56,6 +57,12 @@ import {
   playNotificationChime,
 } from '../lib/notificationSound';
 import { usePwaInstall } from '../lib/usePwaInstall';
+import {
+  clearAppBadgeCount,
+  getPushPermissionState,
+  setAppBadgeCount,
+  subscribeUserToPush,
+} from '../lib/webPush';
 import { PostRideForm, type PostRidePrefill } from './PostRideForm';
 import { AICoPilotAssistant } from './AICoPilotAssistant';
 import { AvailableRidesView } from './AvailableRidesView';
@@ -162,6 +169,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [dashboardCompletedTrip, setDashboardCompletedTrip] = useState<TripRecord | null>(null);
   const [postRidePrefill, setPostRidePrefill] = useState<PostRidePrefill | null>(null);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [pushPerm, setPushPerm] = useState(() => getPushPermissionState());
+  const [pushPromptDismissed, setPushPromptDismissed] = useState(false);
   const pwa = usePwaInstall();
   const lastBackPressRef = useRef<number>(0);
   const historyPushedForOverlayRef = useRef<boolean>(false);
@@ -507,8 +516,29 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     .filter((n) => n.category === 'coins_credit')
     .reduce((sum, n) => sum + (parseCoinEntryFromNotif(n)?.amount || 0), 0);
   const unreadNotifs = notifications.filter(
-    (n) => !n.read && n.category !== 'referral_bound'
+    (n) => !n.read && n.category !== 'referral_bound' && n.category !== 'push_subscription'
   ).length;
+
+  // Sync Home Screen App Icon Unread Count Badge (App Badging API)
+  useEffect(() => {
+    setAppBadgeCount(unreadNotifs);
+  }, [unreadNotifs]);
+
+  // Handle deep links when user taps a Web Push notification (/?section=notifications, /?ride=<id>)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const rideParam = params.get('ride');
+    const secParam = params.get('section');
+    if (rideParam) {
+      void openRideById(rideParam);
+    } else if (secParam === 'notifications') {
+      setSection('notifications');
+    } else if (secParam === 'my_rides') {
+      setSection('my_rides');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const pendingReceivedOffers = [...receivedOffers]
     .filter((o) => o.status === 'Pending')
     .sort((a, b) => getCreatedMs(a.createdAt) - getCreatedMs(b.createdAt));
@@ -550,6 +580,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
   const handleOpenNotifications = () => {
     setSection('notifications');
+    clearAppBadgeCount();
     setMobileMenuOpen(false);
     const unreadIds = notifications.filter((n) => !n.read && n.id).map((n) => n.id!);
     if (unreadIds.length > 0) {
@@ -1025,6 +1056,23 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                       <button
                         type="button"
                         role="menuitem"
+                        onClick={async () => {
+                          setProfileMenuOpen(false);
+                          const res = await subscribeUserToPush(currentUser, savePushSubscription);
+                          setPushPerm(getPushPermissionState());
+                          showToast(res.message);
+                        }}
+                        className="w-full px-3 py-2 text-left text-xs font-semibold text-emerald-800 hover:bg-emerald-50 rounded-xl flex items-center gap-2"
+                      >
+                        <span>🔔</span>
+                        <span>
+                          {pushPerm === 'granted' ? 'Push Alerts Active' : 'Enable Push Alerts'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
                         onClick={() => {
                           setProfileMenuOpen(false);
                           void pwa.triggerInstall();
@@ -1216,10 +1264,22 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         </AnimatePresence>
       </header>
 
-      {/* Success Toast */}
+      {/* Toast Notification (bottom-center Android-style for exit guard, top-right for regular alerts) */}
       <AnimatePresence>
-        {toastMsg && (
+        {toastMsg && toastMsg === 'Press back again to exit BandiShuru' ? (
           <motion.div
+            key="exit-toast"
+            initial={{ opacity: 0, y: 18, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 14, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+            className="fixed bottom-20 sm:bottom-8 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] bg-[#0A192F]/95 text-white px-4 py-2.5 rounded-full shadow-2xl border border-white/15 backdrop-blur-sm flex items-center gap-2 whitespace-nowrap"
+          >
+            <p className="text-xs sm:text-sm font-medium">{toastMsg}</p>
+          </motion.div>
+        ) : toastMsg ? (
+          <motion.div
+            key="app-toast"
             initial={{ opacity: 0, y: -18, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -14, scale: 0.96 }}
@@ -1237,11 +1297,54 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               <X className="w-4 h-4" />
             </button>
           </motion.div>
-        )}
+        ) : null}
       </AnimatePresence>
 
       {/* Main Content Viewport */}
       <main className="flex-1 w-full max-w-[1320px] mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-5 pb-20 sm:pb-8">
+        {/* Subtle Dismissible Enable Push Alerts Banner */}
+        <AnimatePresence>
+          {pushPerm === 'default' && !pushPromptDismissed && (
+            <motion.div
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.18 }}
+              className="mb-3 rounded-xl px-3.5 py-2.5 bg-amber-50 border border-amber-200 flex items-center justify-between gap-2.5"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-amber-900 truncate">
+                  🔔 Enable Push Alerts
+                </p>
+                <p className="text-[11px] text-amber-800/90 truncate">
+                  Get lock-screen ride updates with sound even when closed.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await subscribeUserToPush(currentUser, savePushSubscription);
+                    setPushPerm(getPushPermissionState());
+                    showToast(res.message);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#0A192F] hover:bg-[#133563] text-white text-xs font-bold whitespace-nowrap"
+                >
+                  Enable
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPushPromptDismissed(true)}
+                  aria-label="Dismiss push prompt"
+                  className="p-1 text-amber-700 hover:text-amber-900 rounded-lg"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Subtle Dismissible PWA Install Banner */}
         <AnimatePresence>
           {pwa.showBanner && (
