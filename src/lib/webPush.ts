@@ -9,6 +9,7 @@ export interface PushPayload {
   tag?: string;
   unreadCount?: number;
   recipientUids?: string[];
+  excludeUids?: string[];
   targetRole?: 'driver' | 'supervisor' | 'all';
 }
 

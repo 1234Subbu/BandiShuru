@@ -43,7 +43,6 @@ import {
   getRidePassengers,
   getRidePickupStops,
   getTripStatusHistory,
-  isAuthorizedAdminEmail,
   logActivity,
   rejectVehicleOffer,
   reorderPickupStops,
@@ -61,6 +60,7 @@ interface RideDetailsViewProps {
   focusSection?: 'offers';
   onBack: () => void;
   onRefreshAll: () => Promise<void>;
+  onRepeatRide?: (rideId: string) => void;
   onOfferAccepted?: (ride: RideRequirement, offer: VehicleOffer) => void;
 }
 
@@ -81,11 +81,11 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
   focusSection,
   onBack,
   onRefreshAll,
+  onRepeatRide,
   onOfferAccepted,
 }) => {
   const isPoster = ride.posterUid === currentUser.uid;
-  const isAdmin =
-    currentUser.role === 'admin' && isAuthorizedAdminEmail(currentUser.email);
+  const isAdmin = currentUser.role === 'admin';
   const canManageOffers = isPoster || isAdmin;
   const offersSectionRef = useRef<HTMLElement | null>(null);
 
@@ -425,6 +425,15 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
             >
               <Navigation className="w-3 h-3 text-[#0284C7]" />
               {showRouteMap ? 'Hide Map' : 'Route Map'}
+            </button>
+          )}
+          {canManageOffers && onRepeatRide && (
+            <button
+              type="button"
+              onClick={() => onRepeatRide(ride.id)}
+              className="min-h-[34px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[#0284C7] bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
+            >
+              🔄 Repeat Ride
             </button>
           )}
           <button

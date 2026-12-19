@@ -25,7 +25,6 @@ import {
 import {
   confirmTripPaymentReceived,
   getTripStatusHistory,
-  isAuthorizedAdminEmail,
   reportTripPaymentNotReceived,
   updateTripProgress,
 } from '../services/fleetService';
@@ -41,6 +40,7 @@ interface TripManagementViewProps {
   initialActiveTripId?: string | null;
   onClearInitialActiveTrip?: () => void;
   onOpenRideDetails?: (rideId: string) => void;
+  onRepeatRide?: (rideId: string) => void;
   onRefresh: () => Promise<void>;
   onToast?: (msg: string) => void;
 }
@@ -61,6 +61,7 @@ export const TripManagementView: React.FC<TripManagementViewProps> = ({
   initialActiveTripId,
   onClearInitialActiveTrip,
   onOpenRideDetails,
+  onRepeatRide,
   onRefresh,
   onToast,
 }) => {
@@ -211,8 +212,7 @@ export const TripManagementView: React.FC<TripManagementViewProps> = ({
             const isTerminal = ['Trip Completed', 'Cancelled'].includes(trip.status);
             const isProvider = trip.providerUid === currentUser.uid;
             const isAuthorized =
-              (currentUser.role === 'admin' &&
-                isAuthorizedAdminEmail(currentUser.email)) ||
+              currentUser.role === 'admin' ||
               trip.posterUid === currentUser.uid ||
               isProvider;
             const currentIdx = TRIP_STATUS_FLOW.indexOf(trip.status);
@@ -320,6 +320,17 @@ export const TripManagementView: React.FC<TripManagementViewProps> = ({
                           {busyId === trip.id ? 'Completing...' : 'Complete Ride'}
                         </button>
                       )}
+                      {onRepeatRide &&
+                        trip.posterUid === currentUser.uid &&
+                        (isTerminal || filterTab === 'completed' || filterTab === 'cancelled') && (
+                          <button
+                            type="button"
+                            onClick={() => onRepeatRide(trip.rideId)}
+                            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-bold text-[#0284C7] bg-sky-50 border border-sky-200 hover:bg-sky-100 rounded-xl shadow-xs whitespace-nowrap"
+                          >
+                            <span>🔄 Repeat Ride</span>
+                          </button>
+                        )}
                       <button
                         type="button"
                         onClick={() => toggleExpand(trip.id)}

@@ -69,6 +69,7 @@ export default async function handler(req, res) {
   const {
     userIds,
     recipientUids,
+    excludeUids,
     targetRole,
     role,
     title,
@@ -84,6 +85,11 @@ export default async function handler(req, res) {
       ...(Array.isArray(userIds) ? userIds : []),
       ...(Array.isArray(recipientUids) ? recipientUids : []),
     ].filter((id) => typeof id === 'string' && id.trim().length > 0))
+  );
+  const excludeUidSet = new Set(
+    (Array.isArray(excludeUids) ? excludeUids : []).filter(
+      (id) => typeof id === 'string' && id.trim().length > 0
+    )
   );
   const resolvedRole =
     typeof targetRole === 'string'
@@ -107,7 +113,8 @@ export default async function handler(req, res) {
   const db = await getAdminFirestore();
   if (db) {
     try {
-      let uidSet = new Set(targetUids);
+      let uidSet = new Set(targetUids.filter((id) => !excludeUidSet.has(id)));
+      const driverOnly = resolvedRole === 'driver';
 
       if (uidSet.size === 0 && resolvedRole && resolvedRole !== 'all') {
         const usersSnap = await db
@@ -115,7 +122,38 @@ export default async function handler(req, res) {
           .where('role', '==', resolvedRole)
           .limit(200)
           .get();
-        usersSnap.forEach((docSnap) => uidSet.add(docSnap.id));
+        usersSnap.forEach((docSnap) => {
+          if (!excludeUidSet.has(docSnap.id)) {
+            uidSet.add(docSnap.id);
+          }
+        });
+      } else if (driverOnly && uidSet.size > 0) {
+        // Strictly verify explicit userIds also belong to role === 'driver'
+        const usersSnap = await db
+          .collection('users')
+          .where('role', '==', 'driver')
+          .limit(200)
+          .get();
+        const allowedDriverUids = new Set();
+        usersSnap.forEach((docSnap) => allowedDriverUids.add(docSnap.id));
+        uidSet = new Set([...uidSet].filter((id) => allowedDriverUids.has(id)));
+      }
+
+      // Exclude drivers who are currently Off Duty (DUTY:OFFLINE)
+      const offlineDriverUids = new Set();
+      if (driverOnly) {
+        const dutySnap = await db
+          .collection('agencies')
+          .where('registrationNumber', '==', 'REFERRAL_CODE')
+          .limit(500)
+          .get();
+        dutySnap.forEach((docSnap) => {
+          const d = docSnap.data() || {};
+          if (d.state === 'driver' && d.address === 'DUTY:OFFLINE') {
+            offlineDriverUids.add(d.ownerUid);
+          }
+        });
+        uidSet = new Set([...uidSet].filter((id) => !offlineDriverUids.has(id)));
       }
 
       if (uidSet.size > 0) {
@@ -126,7 +164,12 @@ export default async function handler(req, res) {
           .get();
         subSnap.forEach((docSnap) => {
           const data = docSnap.data() || {};
+          if (excludeUidSet.has(data.recipientUid)) return;
           if (!uidSet.has(data.recipientUid)) return;
+          // Double-check embedded role & duty tags so supervisors/admins and offline drivers never receive alerts
+          if (driverOnly && typeof data.title === 'string') {
+            if (/supervisor|admin|offline/i.test(data.title)) return;
+          }
           const sub = parseSubscriptionJson(data.message);
           if (sub) targets.push({ docId: docSnap.id, subscription: sub });
         });
@@ -138,6 +181,7 @@ export default async function handler(req, res) {
           .get();
         subSnap.forEach((docSnap) => {
           const data = docSnap.data() || {};
+          if (excludeUidSet.has(data.recipientUid)) return;
           const sub = parseSubscriptionJson(data.message);
           if (sub) targets.push({ docId: docSnap.id, subscription: sub });
         });

@@ -42,6 +42,7 @@ import {
   updatePaymentStatus,
 } from '../services/fleetService';
 import { formatFirestoreTime } from '../lib/firebase';
+import { AdminPasswordSecurityCard } from './AdminPasswordSecurityCard';
 
 interface AdminDashboardProps {
   currentUser: AppUser;
@@ -59,7 +60,8 @@ type AdminTab =
   | 'referrals'
   | 'vehicles'
   | 'logs'
-  | 'settings';
+  | 'settings'
+  | 'security';
 
 type RideFilter = 'all' | 'live' | 'completed' | 'cancelled' | 'expired';
 
@@ -109,6 +111,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     referrals: ReferralRecord[];
     coinCredits: CoinHistoryEntry[];
     payments: PaymentRecord[];
+    onlineDriversCount: number;
   }>({
     users: [],
     agencies: [],
@@ -123,6 +126,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     referrals: [],
     coinCredits: [],
     payments: [],
+    onlineDriversCount: 0,
   });
 
   const [brandDraft, setBrandDraft] = useState<BrandConfig>(brand);
@@ -442,7 +446,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </p>
           <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-600 pt-1 border-t border-slate-100">
             <span>Drivers: <strong className="text-[#0A192F]">{userStats.drivers}</strong></span>
-            <span>Supervisors: <strong className="text-[#0A192F]">{userStats.supervisors}</strong></span>
+            <span className="text-emerald-700 font-bold">🟢 {data.onlineDriversCount} Online</span>
+            <span>Sup: <strong className="text-[#0A192F]">{userStats.supervisors}</strong></span>
           </div>
         </div>
 
@@ -502,6 +507,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               ['vehicles', 'Vehicles'],
               ['logs', 'Logs'],
               ['settings', 'Brand'],
+              ...(currentUser.role === 'admin'
+                ? ([['security', '🔒 Security']] as Array<[AdminTab, string]>)
+                : []),
             ] as Array<[AdminTab, string]>
           ).map(([key, label]) => {
             const active = tab === key;
@@ -1173,6 +1181,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 Save Brand Settings
               </button>
             </form>
+          )}
+
+          {/* 9. ADMIN SECURITY (STRICTLY ADMIN-ONLY EMAIL OTP PASSWORD UPDATE) */}
+          {tab === 'security' && currentUser.role === 'admin' && (
+            <AdminPasswordSecurityCard
+              currentUser={currentUser}
+              onSuccessToast={(msg) => setBanner(msg)}
+            />
           )}
         </>
       )}

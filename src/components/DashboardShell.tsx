@@ -20,10 +20,15 @@ import {
 import { BrandMark, BrandWordmark } from './BrandMark';
 import type { BrandConfig } from '../config/brand';
 import {
+  extractEscortInfo,
+  extractTripShiftTime,
+  extractTripShiftType,
+  formatPaymentTypeLabel,
   parseCoinEntryFromNotif,
   type AppNotification,
   type AppUser,
   type PaymentRecord,
+  type PaymentType,
   type RideRequirement,
   type TripRecord,
   type Vehicle,
@@ -34,19 +39,22 @@ import {
   acceptVehicleOffer,
   getMyVehicles,
   ensureUserReferralCode,
+  getDriverDutyStatus,
   getOffersByPoster,
   getOffersByProvider,
   getPaymentRecordsForUser,
+  getRidePassengers,
   getRideRequirementById,
   getTripsForUser,
-  isAuthorizedAdminEmail,
   markNotificationsRead,
   rejectVehicleOffer,
   savePushSubscription,
+  setDriverDutyStatus,
   subscribeAvailableRides,
   subscribeMyPostedRides,
   subscribeNotifications,
   subscribeOffersByPoster,
+  subscribeOnlineDriversCount,
   subscribeTripsForUser,
   updateTripProgress,
   withdrawVehicleOffer,
@@ -118,12 +126,14 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   onBrandUpdated,
   onUserUpdated,
 }) => {
-  const isAdmin =
-    currentUser.role === 'admin' && isAuthorizedAdminEmail(currentUser.email);
+  const isAdmin = currentUser.role === 'admin';
+  const isSupervisor = currentUser.role === 'supervisor';
+  const canPostRide = isSupervisor || isAdmin;
 
   const [section, setSection] = useState<NavSection>(() => {
     if (isAdmin) return 'admin_console';
     if (initialSection === 'admin_console' && !isAdmin) return 'overview';
+    if (initialSection === 'post_ride' && !canPostRide) return 'overview';
     return initialSection || 'overview';
   });
 
@@ -136,13 +146,19 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       }
       return;
     }
+    if (section === 'post_ride' && !canPostRide) {
+      setSection('overview');
+      return;
+    }
     if (isAdmin && section === 'admin_console' && window.location.pathname !== '/admin') {
       window.history.replaceState(null, '', '/admin');
     } else if (isAdmin && section !== 'admin_console' && window.location.pathname === '/admin') {
       window.history.replaceState(null, '', '/');
     }
-  }, [section, isAdmin]);
-  const [dashboardBoardTab, setDashboardBoardTab] = useState<'available' | 'active'>('available');
+  }, [section, isAdmin, canPostRide]);
+  const [dashboardBoardTab, setDashboardBoardTab] = useState<'available' | 'active'>(() =>
+    currentUser.role === 'supervisor' ? 'active' : 'available'
+  );
   const [myRidesTab, setMyRidesTab] = useState<MyRidesTab>('assigned_trips');
   const [profileTab, setProfileTab] = useState<ProfileTab>('account');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -171,6 +187,11 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [pushPerm, setPushPerm] = useState(() => getPushPermissionState());
   const [pushPromptDismissed, setPushPromptDismissed] = useState(false);
+  const [isDriverOnline, setIsDriverOnline] = useState(true);
+  const isDriverOnlineRef = useRef(true);
+  isDriverOnlineRef.current = isDriverOnline;
+  const [dutyBusy, setDutyBusy] = useState(false);
+  const [onlineDriversCount, setOnlineDriversCount] = useState(0);
   const pwa = usePwaInstall();
   const lastBackPressRef = useRef<number>(0);
   const historyPushedForOverlayRef = useRef<boolean>(false);
@@ -389,12 +410,19 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     seenNotifSignaturesRef.current.clear();
     const cleanupAudioUnlock = initNotificationAudioUnlock();
     setRidesLoading(true);
-    const unsubAvailable = subscribeAvailableRides((items) => {
-      setAvailableRides(items);
+    let unsubAvailable: (() => void) | undefined;
+    if (currentUser.role === 'supervisor') {
+      // Supervisors never see other supervisors' open rides (Drivers/Admin only)
+      setAvailableRides([]);
       setRidesLoading(false);
-    });
+    } else {
+      unsubAvailable = subscribeAvailableRides((items) => {
+        setAvailableRides(items);
+        setRidesLoading(false);
+      });
+    }
     const unsubMine = subscribeMyPostedRides(currentUser.uid, (items) => {
-      setMyPostedRides(items);
+      setMyPostedRides(items.filter((r) => r.posterUid === currentUser.uid));
     });
     const unsubTrips = subscribeTripsForUser(currentUser.uid, currentUser.role, (rows) => {
       setTrips(rows);
@@ -459,6 +487,12 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         const newlyArrivedUnread = rows.filter((n) => {
           const key = getNotifTrackKey(n);
           if (!key || n.read) return false;
+          if (n.category === 'referral_bound' || n.category === 'push_subscription') return false;
+          const isNewRideAlert =
+            n.category === 'new_ride' || /\bnew ride posted\b/i.test(n.title || '');
+          if (isNewRideAlert && (currentUser.role !== 'driver' || !isDriverOnlineRef.current)) {
+            return false;
+          }
           return seenNotifSignaturesRef.current.get(key) !== getNotifSignature(n);
         });
 
@@ -490,7 +524,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
     return () => {
       cleanupAudioUnlock();
-      unsubAvailable();
+      unsubAvailable?.();
       unsubMine();
       unsubTrips();
       unsubReceivedOffers();
@@ -501,8 +535,39 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   useEffect(() => {
     void refreshSecondaryData();
     void ensureUserReferralCode(currentUser).catch(() => undefined);
+    if (currentUser.role === 'driver') {
+      void getDriverDutyStatus(currentUser.uid).then((online) => setIsDriverOnline(online));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser.uid]);
+
+  useEffect(() => {
+    if (currentUser.role === 'driver' && !isAdmin) return;
+    const unsub = subscribeOnlineDriversCount((online) => {
+      setOnlineDriversCount(online);
+    });
+    return unsub;
+  }, [currentUser.role, isAdmin]);
+
+  const handleToggleDriverDuty = async () => {
+    if (dutyBusy) return;
+    const next = !isDriverOnline;
+    setDutyBusy(true);
+    setIsDriverOnline(next);
+    try {
+      await setDriverDutyStatus(currentUser, next);
+      showToast(
+        next
+          ? '🟢 You are now On Duty and receiving ride alerts.'
+          : '🔴 You are now Off Duty. New ride alerts are paused.'
+      );
+    } catch {
+      setIsDriverOnline(!next);
+      showToast('Could not update duty status. Please try again.');
+    } finally {
+      setDutyBusy(false);
+    }
+  };
 
   const getCreatedMs = (ts: unknown): number => {
     if (typeof ts === 'object' && ts !== null && 'seconds' in ts) {
@@ -515,9 +580,15 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const coinsBalance = notifications
     .filter((n) => n.category === 'coins_credit')
     .reduce((sum, n) => sum + (parseCoinEntryFromNotif(n)?.amount || 0), 0);
-  const unreadNotifs = notifications.filter(
-    (n) => !n.read && n.category !== 'referral_bound' && n.category !== 'push_subscription'
-  ).length;
+  const unreadNotifs = notifications.filter((n) => {
+    if (n.read || n.category === 'referral_bound' || n.category === 'push_subscription') {
+      return false;
+    }
+    const isNewRideAlert =
+      n.category === 'new_ride' || /\bnew ride posted\b/i.test(n.title || '');
+    if (isNewRideAlert && currentUser.role !== 'driver') return false;
+    return true;
+  }).length;
 
   // Sync Home Screen App Icon Unread Count Badge (App Badging API)
   useEffect(() => {
@@ -554,9 +625,16 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     currentUser.role === 'supervisor' ||
     postedActiveTrips.length > 0 ||
     myPostedRides.length > 0;
-  const effectiveDashboardBoardTab = showPostedActiveRidesOption
+  const effectiveDashboardBoardTab = isSupervisor
+    ? 'active'
+    : showPostedActiveRidesOption
     ? dashboardBoardTab
     : 'available';
+  const myPendingPostedRides = myPostedRides.filter(
+    (r) =>
+      r.posterUid === currentUser.uid &&
+      ['open', 'offers_received'].includes(r.status)
+  );
   const startedDriverTrip =
     trips.find(
       (t) =>
@@ -591,6 +669,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   };
 
   const openRideDetails = async (ride: RideRequirement, focusSection?: 'offers') => {
+    if (isSupervisor && ride.posterUid !== currentUser.uid) {
+      showToast('You can only view rides posted by your own account.');
+      return;
+    }
     setFocusOffersSection(focusSection === 'offers');
     setSelectedRide(ride);
     setSection('ride_details');
@@ -601,24 +683,122 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   };
 
   const openRideById = async (rideId: string, focusSection?: 'offers') => {
-    const found =
-      availableRides.find((r) => r.id === rideId) ||
-      myPostedRides.find((r) => r.id === rideId) ||
-      (await getRideRequirementById(rideId));
+    const found = isSupervisor
+      ? myPostedRides.find((r) => r.id === rideId) || (await getRideRequirementById(rideId))
+      : availableRides.find((r) => r.id === rideId) ||
+        myPostedRides.find((r) => r.id === rideId) ||
+        (await getRideRequirementById(rideId));
     if (found) {
       await openRideDetails(found, focusSection);
     }
   };
 
+  const handleRepeatRide = async (rideId: string) => {
+    if (!canPostRide) return;
+    try {
+      const [ride, paxRows] = await Promise.all([
+        getRideRequirementById(rideId),
+        getRidePassengers(rideId).catch(() => []),
+      ]);
+      if (!ride) {
+        showToast('Could not load ride details to repeat.');
+        return;
+      }
+      const shiftType = extractTripShiftType(ride.specialInstructions) || 'Login';
+      const shiftTime =
+        extractTripShiftTime(ride.specialInstructions, ride.expectedArrivalTime) ||
+        ride.reportingTime;
+      const escort = extractEscortInfo(ride.specialInstructions, ride.paymentNotes);
+      const now = new Date();
+      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+        2,
+        '0'
+      )}-${String(now.getDate()).padStart(2, '0')}`;
+      const paymentLabel = formatPaymentTypeLabel(ride.paymentType, ride.paymentNotes);
+      const resolvedPaymentType: PaymentType =
+        paymentLabel === 'Later payment' ? 'Later payment' : 'Spot payment';
+
+      setPostRidePrefill({
+        shiftType,
+        mainPickupLocation: ride.mainPickupLocation,
+        finalDropLocation: ride.finalDropLocation,
+        travelDate: todayStr,
+        reportingTime: ride.reportingTime,
+        shiftTime,
+        vehicleType: ride.vehicleType,
+        expectedPaymentAmount: ride.expectedPaymentAmount,
+        paymentType: resolvedPaymentType,
+        escortRequired: escort.escortRequired,
+        escortAmount: escort.escortAmount,
+        passengerCount: Math.max(ride.passengerCount || 1, paxRows.length || 1),
+        employees: paxRows.map((p) => ({
+          name: p.name,
+          mobile: p.mobile,
+          location: shiftType === 'Logout' ? p.dropLocation : p.pickupLocation,
+        })),
+        nonce: Date.now(),
+      });
+      setSection('post_ride');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast('🔄 Ride details copied with today’s date — review and publish!');
+    } catch {
+      showToast('Could not repeat this ride. Please try again.');
+    }
+  };
+
   const handleDirectAcceptRide = async (ride: RideRequirement) => {
-    await acceptRideDirectly({
-      ride,
-      driver: currentUser,
-      vehicles: myVehicles,
-    });
-    await refreshSecondaryData();
-    showToast('Ride accepted! Click Full Details or Start Ride on your dashboard.');
+    const optimisticTripId = `opt_${ride.id}`;
+    const optimisticTrip: TripRecord = {
+      id: optimisticTripId,
+      rideId: ride.id,
+      rideCode: ride.rideCode,
+      assignmentId: `opt_assign_${ride.id}`,
+      posterUid: ride.posterUid,
+      providerUid: currentUser.uid,
+      agencyName: ride.agencyName,
+      providerName: currentUser.agencyName || currentUser.fullName,
+      routeSummary: `${ride.mainPickupLocation} -> ${ride.finalDropLocation}`,
+      travelDate: ride.travelDate,
+      reportingTime: ride.reportingTime,
+      vehicleRegistration: myVehicles[0]?.registrationNumber || 'DIRECT-CAB',
+      driverName: currentUser.fullName,
+      driverContact: currentUser.mobile,
+      status: 'Trip Confirmed',
+    };
+
+    // 1. Instant 0ms optimistic UI update: remove from Available Rides & show on Driver Dashboard immediately
+    setAvailableRides((prev) => prev.filter((r) => r.id !== ride.id));
+    setTrips((prev) => [
+      optimisticTrip,
+      ...prev.filter((t) => t.rideId !== ride.id && t.id !== optimisticTripId),
+    ]);
+    showToast('✓ Ride Accepted! Tap Full Details or Start Ride on your dashboard.');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    // 2. Run atomic Firestore transaction asynchronously in background (with clean rollback on conflict)
+    try {
+      await acceptRideDirectly({
+        ride,
+        driver: currentUser,
+        vehicles: myVehicles,
+      });
+      void refreshSecondaryData();
+    } catch (err) {
+      // Roll back optimistic UI immediately if another driver claimed it first or tx failed
+      setTrips((prev) => prev.filter((t) => t.id !== optimisticTripId));
+      setAvailableRides((prev) =>
+        prev.some((r) => r.id === ride.id) ? prev : [ride, ...prev]
+      );
+      const conflictMsg = 'Sorry, this ride was just accepted by another driver.';
+      const errMsg =
+        err instanceof Error && err.message.includes('accepted by another driver')
+          ? conflictMsg
+          : err instanceof Error
+          ? err.message
+          : conflictMsg;
+      showToast(errMsg);
+      throw new Error(errMsg);
+    }
   };
 
   const handleDashboardStartOrOpenTrip = async (trip: TripRecord) => {
@@ -803,7 +983,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             <button
               type="button"
               onClick={() => {
-                setDashboardBoardTab('available');
+                setDashboardBoardTab(isSupervisor ? 'active' : 'available');
                 setSection('overview');
                 setMobileMenuOpen(false);
               }}
@@ -820,30 +1000,57 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             </button>
 
             <nav className="hidden md:flex items-center gap-1 p-1 bg-slate-100/90 rounded-xl border border-slate-200/70">
-              <button
-                type="button"
-                onClick={() => {
-                  setDashboardBoardTab('available');
-                  setSection('overview');
-                }}
-                className={`relative z-10 px-3.5 py-1.5 text-sm font-medium rounded-lg whitespace-nowrap shrink-0 ${
-                  section === 'overview'
-                    ? 'text-[#0A192F] font-semibold'
-                    : 'text-slate-600 hover:text-[#0F172A]'
-                }`}
-              >
-                {section === 'overview' && (
-                  <motion.span
-                    layoutId="topNavIndicator"
-                    transition={{ type: 'spring', stiffness: 440, damping: 35 }}
-                    className="absolute inset-0 bg-white rounded-lg shadow-xs border border-slate-200/70 -z-10"
-                  />
-                )}
-                Available Rides{' '}
-                <span className="ml-1 text-xs font-mono-num text-[#0284C7] font-semibold">
-                  ({availableRides.length})
-                </span>
-              </button>
+              {!isSupervisor ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDashboardBoardTab('available');
+                    setSection('overview');
+                  }}
+                  className={`relative z-10 px-3.5 py-1.5 text-sm font-medium rounded-lg whitespace-nowrap shrink-0 ${
+                    section === 'overview'
+                      ? 'text-[#0A192F] font-semibold'
+                      : 'text-slate-600 hover:text-[#0F172A]'
+                  }`}
+                >
+                  {section === 'overview' && (
+                    <motion.span
+                      layoutId="topNavIndicator"
+                      transition={{ type: 'spring', stiffness: 440, damping: 35 }}
+                      className="absolute inset-0 bg-white rounded-lg shadow-xs border border-slate-200/70 -z-10"
+                    />
+                  )}
+                  Available Rides{' '}
+                  <span className="ml-1 text-xs font-mono-num text-[#0284C7] font-semibold">
+                    ({availableRides.length})
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDashboardBoardTab('active');
+                    setSection('overview');
+                  }}
+                  className={`relative z-10 px-3.5 py-1.5 text-sm font-medium rounded-lg whitespace-nowrap shrink-0 ${
+                    section === 'overview'
+                      ? 'text-[#0A192F] font-semibold'
+                      : 'text-slate-600 hover:text-[#0F172A]'
+                  }`}
+                >
+                  {section === 'overview' && (
+                    <motion.span
+                      layoutId="topNavIndicator"
+                      transition={{ type: 'spring', stiffness: 440, damping: 35 }}
+                      className="absolute inset-0 bg-white rounded-lg shadow-xs border border-slate-200/70 -z-10"
+                    />
+                  )}
+                  Active Rides{' '}
+                  <span className="ml-1 text-xs font-mono-num text-emerald-700 font-semibold">
+                    ({postedActiveTrips.length + myPendingPostedRides.length})
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -893,19 +1100,21 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
           {/* Action Cluster */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            <motion.button
-              whileHover={{ y: -1 }}
-              whileTap={{ scale: 0.98 }}
-              type="button"
-              onClick={() => {
-                setSection('post_ride');
-                setMobileMenuOpen(false);
-              }}
-              className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#0284C7] rounded-xl hover:opacity-95 shadow-sm whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              Post a Ride
-            </motion.button>
+            {canPostRide && (
+              <motion.button
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.98 }}
+                type="button"
+                onClick={() => {
+                  setSection('post_ride');
+                  setMobileMenuOpen(false);
+                }}
+                className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#0284C7] rounded-xl hover:opacity-95 shadow-sm whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                Post a Ride
+              </motion.button>
+            )}
 
             <button
               type="button"
@@ -1122,20 +1331,22 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               transition={{ duration: 0.18 }}
               className="md:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-2 overflow-hidden"
             >
-              <button
-                type="button"
-                onClick={() => {
-                  setDashboardBoardTab('available');
-                  setSection('overview');
-                  setMobileMenuOpen(false);
-                }}
-                className="w-full min-h-[44px] px-3.5 py-2 text-left text-sm font-semibold text-[#0F172A] bg-slate-50 rounded-xl flex items-center justify-between"
-              >
-                <span>Available Rides</span>
-                <span className="font-mono-num text-xs text-[#0284C7]">
-                  {availableRides.length}
-                </span>
-              </button>
+              {!isSupervisor && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDashboardBoardTab('available');
+                    setSection('overview');
+                    setMobileMenuOpen(false);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2 text-left text-sm font-semibold text-[#0F172A] bg-slate-50 rounded-xl flex items-center justify-between"
+                >
+                  <span>Available Rides</span>
+                  <span className="font-mono-num text-xs text-[#0284C7]">
+                    {availableRides.length}
+                  </span>
+                </button>
+              )}
               {showPostedActiveRidesOption && (
                 <button
                   type="button"
@@ -1152,17 +1363,19 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   </span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setSection('post_ride');
-                  setMobileMenuOpen(false);
-                }}
-                className="w-full min-h-[44px] px-3.5 py-2 text-left text-sm font-semibold text-white bg-[#0A192F] rounded-xl flex items-center gap-2"
-              >
-                <Plus className="w-4 h-4" />
-                Post a Ride
-              </button>
+              {canPostRide && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSection('post_ride');
+                    setMobileMenuOpen(false);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2 text-left text-sm font-semibold text-white bg-[#0A192F] rounded-xl flex items-center gap-2"
+                >
+                  <Plus className="w-4 h-4" />
+                  Post a Ride
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1501,32 +1714,62 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 />
 
                 <div className="relative z-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white leading-tight truncate">
-                    {currentUser.agencyName || currentUser.fullName}
-                  </h1>
+                  <div className="min-w-0 space-y-1.5">
+                    <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white leading-tight truncate">
+                      {currentUser.agencyName || currentUser.fullName}
+                    </h1>
+                    {currentUser.role === 'driver' ? (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isDriverOnline}
+                        disabled={dutyBusy}
+                        onClick={() => void handleToggleDriverDuty()}
+                        className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
+                          isDriverOnline
+                            ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 hover:bg-emerald-500/30'
+                            : 'bg-red-500/20 border-red-400/60 text-red-200 hover:bg-red-500/30'
+                        }`}
+                      >
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            isDriverOnline ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'
+                          }`}
+                        />
+                        <span>{isDriverOnline ? '🟢 On Duty' : '🔴 Off Duty'}</span>
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        <span>{onlineDriversCount} Online Driver{onlineDriversCount === 1 ? '' : 's'}</span>
+                      </span>
+                    )}
+                  </div>
 
                   <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto shrink-0">
-                    <motion.button
-                      whileHover={{ y: -1 }}
-                      whileTap={{ scale: 0.98 }}
-                      type="button"
-                      onClick={() => {
-                        setDashboardBoardTab('available');
-                        scrollToAvailableRides();
-                      }}
-                      className={`min-h-[40px] sm:min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 text-[11px] sm:text-sm font-semibold rounded-xl shadow-sm whitespace-nowrap transition-colors ${
-                        effectiveDashboardBoardTab === 'available'
-                          ? 'text-[#0A192F] bg-white hover:bg-sky-50'
-                          : 'text-white bg-white/15 border border-white/25 hover:bg-white/25'
-                      }`}
-                    >
-                      <ClipboardList
-                        className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
-                          effectiveDashboardBoardTab === 'available' ? 'text-[#0284C7]' : 'text-sky-200'
+                    {!isSupervisor && (
+                      <motion.button
+                        whileHover={{ y: -1 }}
+                        whileTap={{ scale: 0.98 }}
+                        type="button"
+                        onClick={() => {
+                          setDashboardBoardTab('available');
+                          scrollToAvailableRides();
+                        }}
+                        className={`min-h-[40px] sm:min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 text-[11px] sm:text-sm font-semibold rounded-xl shadow-sm whitespace-nowrap transition-colors ${
+                          effectiveDashboardBoardTab === 'available'
+                            ? 'text-[#0A192F] bg-white hover:bg-sky-50'
+                            : 'text-white bg-white/15 border border-white/25 hover:bg-white/25'
                         }`}
-                      />
-                      <span>Available Rides ({availableRides.length})</span>
-                    </motion.button>
+                      >
+                        <ClipboardList
+                          className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
+                            effectiveDashboardBoardTab === 'available' ? 'text-[#0284C7]' : 'text-sky-200'
+                          }`}
+                        />
+                        <span>Available Rides ({availableRides.length})</span>
+                      </motion.button>
+                    )}
 
                     {showPostedActiveRidesOption && (
                       <motion.button
@@ -1543,7 +1786,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                             : 'text-white bg-white/15 border border-white/25 hover:bg-white/25'
                         }`}
                       >
-                        {postedActiveTrips.length > 0 ? (
+                        {postedActiveTrips.length + myPendingPostedRides.length > 0 ? (
                           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
                         ) : (
                           <Truck
@@ -1554,20 +1797,24 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                             }`}
                           />
                         )}
-                        <span>Active Rides ({postedActiveTrips.length})</span>
+                        <span>
+                          Active Rides ({postedActiveTrips.length + myPendingPostedRides.length})
+                        </span>
                       </motion.button>
                     )}
 
-                    <motion.button
-                      whileHover={{ y: -1 }}
-                      whileTap={{ scale: 0.98 }}
-                      type="button"
-                      onClick={() => setSection('post_ride')}
-                      className="min-h-[40px] sm:min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-5 py-2 text-[11px] sm:text-sm font-semibold text-white bg-gradient-to-r from-[#0284C7] to-[#0EA5E9] rounded-xl hover:brightness-105 shadow-md shadow-sky-950/25 whitespace-nowrap"
-                    >
-                      <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                      <span>Post a Ride</span>
-                    </motion.button>
+                    {canPostRide && (
+                      <motion.button
+                        whileHover={{ y: -1 }}
+                        whileTap={{ scale: 0.98 }}
+                        type="button"
+                        onClick={() => setSection('post_ride')}
+                        className="min-h-[40px] sm:min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-5 py-2 text-[11px] sm:text-sm font-semibold text-white bg-gradient-to-r from-[#0284C7] to-[#0EA5E9] rounded-xl hover:brightness-105 shadow-md shadow-sky-950/25 whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                        <span>Post a Ride</span>
+                      </motion.button>
+                    )}
                   </div>
                 </div>
               </motion.section>
@@ -1575,17 +1822,44 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               {/* Primary Focus: Live Available Rides or Posted Active Rides Updates */}
               <div ref={availableSectionRef}>
                 {effectiveDashboardBoardTab === 'active' ? (
-                  <TripManagementView
-                    trips={postedActiveTrips}
-                    payments={payments}
-                    currentUser={currentUser}
-                    filterTab="active"
-                    initialActiveTripId={initialActiveTripId}
-                    onClearInitialActiveTrip={() => setInitialActiveTripId(null)}
-                    onOpenRideDetails={(rideId) => void openRideById(rideId)}
-                    onRefresh={refreshSecondaryData}
-                    onToast={showToast}
-                  />
+                  <div className="space-y-6">
+                    <TripManagementView
+                      trips={postedActiveTrips}
+                      payments={payments}
+                      currentUser={currentUser}
+                      filterTab="active"
+                      initialActiveTripId={initialActiveTripId}
+                      onClearInitialActiveTrip={() => setInitialActiveTripId(null)}
+                      onOpenRideDetails={(rideId) => void openRideById(rideId)}
+                      onRepeatRide={canPostRide ? (id) => void handleRepeatRide(id) : undefined}
+                      onRefresh={refreshSecondaryData}
+                      onToast={showToast}
+                    />
+                    {myPendingPostedRides.length > 0 && (
+                      <AvailableRidesView
+                        rides={myPendingPostedRides}
+                        loading={false}
+                        onlyMine
+                        currentUid={currentUser.uid}
+                        title="Pending Rides (Waiting for Driver)"
+                        onRepeatRide={canPostRide ? (id) => void handleRepeatRide(id) : undefined}
+                      />
+                    )}
+                  </div>
+                ) : currentUser.role === 'driver' && !isDriverOnline ? (
+                  <div className="surface-card rounded-2xl p-6 text-center space-y-3 border-red-200 bg-red-50/40">
+                    <p className="text-sm font-bold text-[#0F172A]">
+                      You are currently Off Duty. Switch to On Duty to receive and accept new rides.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={dutyBusy}
+                      onClick={() => void handleToggleDriverDuty()}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-sm disabled:opacity-50"
+                    >
+                      <span>🟢 Switch to On Duty</span>
+                    </button>
+                  </div>
                 ) : (
                   <AvailableRidesView
                     rides={availableRides}
@@ -1600,7 +1874,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             </motion.div>
           )}
 
-          {section === 'post_ride' && (
+          {section === 'post_ride' && canPostRide && (
             <motion.div
               key="post_ride"
               initial={{ opacity: 0, y: 8 }}
@@ -1610,12 +1884,12 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             >
               <PostRideForm
                 currentUser={currentUser}
-                openRidesCount={availableRides.length}
+                openRidesCount={!isSupervisor ? availableRides.length : undefined}
                 prefill={postRidePrefill}
                 onPrefillConsumed={() => setPostRidePrefill(null)}
-                onViewAvailableRides={() => setSection('overview')}
+                onViewAvailableRides={!isSupervisor ? () => setSection('overview') : undefined}
                 onSuccess={async (created) => {
-                  showToast('Ride published! It is now visible in Available Rides.');
+                  showToast('Ride published! Drivers on duty have been alerted.');
                   setCelebration({
                     variant: 'ride_posted',
                     rideCode: created.rideCode,
@@ -1650,39 +1924,43 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 <div>
                   <h1 className="text-2xl font-bold text-[#0F172A]">My Rides &amp; Trips</h1>
                 </div>
-                <motion.button
-                  whileHover={{ y: -1 }}
-                  whileTap={{ scale: 0.98 }}
-                  type="button"
-                  onClick={() => setSection('post_ride')}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#0284C7] rounded-xl hover:opacity-95 shadow-sm whitespace-nowrap"
-                >
-                  <Plus className="w-4 h-4" />
-                  Post a Ride
-                </motion.button>
+                {canPostRide && (
+                  <motion.button
+                    whileHover={{ y: -1 }}
+                    whileTap={{ scale: 0.98 }}
+                    type="button"
+                    onClick={() => setSection('post_ride')}
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#0284C7] rounded-xl hover:opacity-95 shadow-sm whitespace-nowrap"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Post a Ride
+                  </motion.button>
+                )}
               </div>
 
               {/* Interactive Operations Summary Strip */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <motion.button
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.24, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
-                  whileHover={{ y: -3 }}
-                  whileTap={{ scale: 0.99 }}
-                  type="button"
-                  onClick={scrollToAvailableRides}
-                  className="surface-card rounded-2xl p-4 text-left hover:border-sky-300/80 transition-colors"
-                >
-                  <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span>Open Dispatch Board</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 text-[#0284C7]" />
-                  </div>
-                  <p className="font-mono-num text-2xl font-bold text-[#0A192F] mt-1.5">
-                    {availableRides.length}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-0.5">Live available rides</p>
-                </motion.button>
+                {!isSupervisor && (
+                  <motion.button
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.24, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+                    whileHover={{ y: -3 }}
+                    whileTap={{ scale: 0.99 }}
+                    type="button"
+                    onClick={scrollToAvailableRides}
+                    className="surface-card rounded-2xl p-4 text-left hover:border-sky-300/80 transition-colors"
+                  >
+                    <div className="flex items-center justify-between text-xs text-slate-500">
+                      <span>Open Dispatch Board</span>
+                      <ArrowUpRight className="w-3.5 h-3.5 text-[#0284C7]" />
+                    </div>
+                    <p className="font-mono-num text-2xl font-bold text-[#0A192F] mt-1.5">
+                      {availableRides.length}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">Live available rides</p>
+                  </motion.button>
+                )}
 
                 <motion.button
                   initial={{ opacity: 0, y: 12 }}
@@ -1827,6 +2105,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                     currentUid={currentUser.uid}
                     title="My Posted Rides"
                     subtitle="Requirements published by your account across all statuses."
+                    onRepeatRide={canPostRide ? (id) => void handleRepeatRide(id) : undefined}
                   />
                 </div>
               )}
@@ -1967,6 +2246,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   payments={payments}
                   currentUser={currentUser}
                   filterTab="completed"
+                  onRepeatRide={canPostRide ? (id) => void handleRepeatRide(id) : undefined}
                   onRefresh={refreshSecondaryData}
                   onToast={showToast}
                 />
@@ -1978,6 +2258,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   payments={payments}
                   currentUser={currentUser}
                   filterTab="cancelled"
+                  onRepeatRide={canPostRide ? (id) => void handleRepeatRide(id) : undefined}
                   onRefresh={refreshSecondaryData}
                   onToast={showToast}
                 />
@@ -2095,6 +2376,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               <NotificationsView
                 notifications={notifications}
                 trips={trips}
+                currentUserRole={currentUser.role}
                 onOpenRideId={openRideById}
               />
             </motion.div>
@@ -2136,6 +2418,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   setFocusOffersSection(false);
                   setSection('overview');
                 }}
+                onRepeatRide={canPostRide ? (id) => void handleRepeatRide(id) : undefined}
                 onRefreshAll={refreshSecondaryData}
                 onOfferAccepted={(acceptedRide, acceptedOffer) => {
                   setCelebration({
@@ -2195,6 +2478,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
           setSection('refer_earn');
         }}
         onPrefillPostRide={(prefill) => {
+          if (!canPostRide) {
+            setSection('overview');
+            return;
+          }
           setPostRidePrefill(prefill);
           setSection('post_ride');
         }}

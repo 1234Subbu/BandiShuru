@@ -1,13 +1,19 @@
 import React, { useMemo } from 'react';
 import { motion } from 'motion/react';
 import { ArrowRight, Bell, CheckCircle2, Navigation, Truck, XCircle } from 'lucide-react';
-import { stripInternalNotifTags, type AppNotification, type TripRecord } from '../types/fleet';
+import {
+  stripInternalNotifTags,
+  type AppNotification,
+  type TripRecord,
+  type UserRole,
+} from '../types/fleet';
 import { markNotificationRead } from '../services/fleetService';
 import { formatFirestoreTime } from '../lib/firebase';
 
 interface NotificationsViewProps {
   notifications: AppNotification[];
   trips?: TripRecord[];
+  currentUserRole?: UserRole;
   onOpenRideId?: (rideId: string, focusSection?: 'offers') => void;
 }
 
@@ -60,6 +66,7 @@ function getDateGroupInfo(date: Date | null): { key: string; label: string } {
 export const NotificationsView: React.FC<NotificationsViewProps> = ({
   notifications,
   trips = [],
+  currentUserRole,
   onOpenRideId,
 }) => {
   const handleMarkSingleRead = (notification: AppNotification) => {
@@ -70,12 +77,21 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     }
   };
 
+  const isVisibleForRole = (item: AppNotification): boolean => {
+    if (item.category === 'referral_bound' || item.category === 'push_subscription') return false;
+    // "New Ride Posted" alerts belong strictly to drivers (never supervisors or admins)
+    const isNewRideAlert =
+      item.category === 'new_ride' || /\bnew ride posted\b/i.test(item.title || '');
+    if (isNewRideAlert && currentUserRole && currentUserRole !== 'driver') return false;
+    return true;
+  };
+
   const groupedNotifications = useMemo(() => {
     const groups: Array<{ key: string; label: string; items: AppNotification[] }> = [];
     const byKey = new Map<string, { key: string; label: string; items: AppNotification[] }>();
 
     for (const item of notifications) {
-      if (item.category === 'referral_bound' || item.category === 'push_subscription') continue;
+      if (!isVisibleForRole(item)) continue;
       const { key, label } = getDateGroupInfo(parseNotificationDate(item.createdAt));
       let group = byKey.get(key);
       if (!group) {
@@ -87,11 +103,10 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     }
 
     return groups;
-  }, [notifications]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notifications, currentUserRole]);
 
-  const visibleNotifications = notifications.filter(
-    (n) => n.category !== 'referral_bound' && n.category !== 'push_subscription'
-  );
+  const visibleNotifications = notifications.filter(isVisibleForRole);
 
   return (
     <div className="max-w-4xl space-y-6">

@@ -586,6 +586,15 @@ export const AICoPilotAssistant: React.FC<AICoPilotAssistantProps> = ({
         trimmed
       )
     ) {
+      if (currentUser.role === 'driver') {
+        pushAssistant(
+          replyTe
+            ? 'కొత్త రైడ్స్ పోస్ట్ చేయడం supervisors మాత్రమే చేయగలరు. ట్రిప్స్ అంగీకరించడానికి Available Rides చూడండి.'
+            : 'Only supervisors can post new rides. You can check Available Rides to accept trips.',
+          'Supervisors Only'
+        );
+        return;
+      }
       const prefill = extractPostRidePrefill(trimmed);
       onPrefillPostRide(prefill);
       const parts: string[] = [];
@@ -843,22 +852,28 @@ export const AICoPilotAssistant: React.FC<AICoPilotAssistantProps> = ({
     }
   };
 
+  const canPostRide = currentUser.role !== 'driver';
+
   const quickChips: Array<{ label: string; command: string }> =
     lang === 'te'
       ? [
           { label: 'Active Rides చూపించు', command: 'active rides చూపించు' },
           { label: 'Pending Payments', command: 'pending payments చూపించు' },
           { label: 'Refer & Coins', command: 'నా coins మరియు referrals చూపించు' },
-          {
-            label: 'Post a Ride',
-            command: 'Post a logout ride from Gachibowli to Madhapur at 11:30 PM',
-          },
+          ...(canPostRide
+            ? [
+                {
+                  label: 'Post a Ride',
+                  command: 'Post a logout ride from Gachibowli to Madhapur at 11:30 PM',
+                },
+              ]
+            : []),
         ]
       : [
           { label: 'Show Active Rides', command: 'Show Active Rides' },
           { label: 'Pending Payments', command: 'Pending Payments' },
           { label: 'Open Refer List', command: 'Open Refer List' },
-          { label: 'Post a Ride', command: 'Post a Ride' },
+          ...(canPostRide ? [{ label: 'Post a Ride', command: 'Post a Ride' }] : []),
         ];
 
   const fabPositionClass = aboveMobilePostButton

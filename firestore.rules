@@ -8,14 +8,18 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------
-    // Shared Security & Validation Primitives
+    // Shared Security & Role Helper Functions
     // ------------------------------------------------------------------
-    function isSignedIn() {
+    function isAuthenticated() {
       return request.auth != null;
     }
 
+    function isSignedIn() {
+      return isAuthenticated();
+    }
+
     function isVerifiedAuth() {
-      return isSignedIn();
+      return isAuthenticated();
     }
 
     function isValidId(id) {
@@ -31,34 +35,48 @@ service cloud.firestore {
     }
 
     function isOwner(uid) {
-      return isVerifiedAuth() && request.auth.uid == uid;
-    }
-
-    function isAdmin() {
-      return isVerifiedAuth() &&
-        'email' in request.auth.token &&
-        request.auth.token.email is string &&
-        request.auth.token.email.lower() == 'byagaribalaraju7@gmail.com';
+      return isAuthenticated() && request.auth.uid == uid;
     }
 
     function isRegisteredUser() {
-      return isVerifiedAuth() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+      return isAuthenticated() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
 
     function currentUserData() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
+    function getUserRole() {
+      return isRegisteredUser() ? currentUserData().role : '';
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        getUserRole() == 'admin'
+      );
+    }
+
     function isVerifiedMember() {
       return isAdmin() || (isRegisteredUser() && currentUserData().verificationStatus == 'verified');
     }
 
-    function isVerifiedSupervisor() {
+    function isSupervisor() {
       return isAdmin() || (
         isRegisteredUser() &&
         currentUserData().verificationStatus == 'verified' &&
-        currentUserData().role == 'supervisor'
+        getUserRole() == 'supervisor'
       );
+    }
+
+    function isVerifiedSupervisor() {
+      return isSupervisor();
+    }
+
+    function isDriver() {
+      return isRegisteredUser() &&
+        currentUserData().verificationStatus == 'verified' &&
+        getUserRole() == 'driver';
     }
 
     function isValidStr(val, minLen, maxLen) {
@@ -74,7 +92,7 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'fullName', 'mobile', 'email', 'role', 'verificationStatus', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'fullName', 'mobile', 'email', 'role', 'verificationStatus', 'agencyId', 'agencyName', 'city', 'state', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'mobile', 'email', 'role', 'verificationStatus', 'agencyId', 'agencyName', 'city', 'state', 'is_online', 'languagePreference', 'pushSubscription', 'coins_balance', 'coinsBalance', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && isValidStr(data.fullName, 2, 120)
         && isValidStr(data.mobile, 7, 24)
@@ -85,6 +103,11 @@ service cloud.firestore {
         && isValidOptStr(data, 'agencyName', 160)
         && isValidOptStr(data, 'city', 100)
         && isValidOptStr(data, 'state', 100)
+        && (!('is_online' in data) || data.is_online is bool)
+        && isValidOptStr(data, 'languagePreference', 16)
+        && isValidOptStr(data, 'pushSubscription', 1000)
+        && (!('coins_balance' in data) || (data.coins_balance is number && data.coins_balance >= 0))
+        && (!('coinsBalance' in data) || (data.coinsBalance is number && data.coinsBalance >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -404,7 +427,7 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin() && isValidId(userId);
     }
 
-    // Users (PII isolated to owner or admin)
+    // Users (PII isolated to owner or admin; role & coins_balance are server/admin-only)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -418,7 +441,9 @@ service cloud.firestore {
             isOwner(userId) &&
             incoming().uid == request.auth.uid &&
             incoming().role in ['supervisor', 'driver'] &&
-            incoming().verificationStatus in ['pending', 'verified']
+            incoming().verificationStatus in ['pending', 'verified'] &&
+            (!('coins_balance' in incoming()) || incoming().coins_balance == 0) &&
+            (!('coinsBalance' in incoming()) || incoming().coinsBalance == 0)
           )
         );
       allow update: if isValidId(userId)
@@ -430,27 +455,16 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(userId) &&
+            incoming().role == existing().role &&
             (
               (
-                incoming().role == existing().role &&
-                (
-                  (
-                    incoming().verificationStatus == existing().verificationStatus &&
-                    incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'mobile', 'city', 'state', 'agencyName', 'updatedAt'])
-                  ) ||
-                  (
-                    existing().verificationStatus == 'pending' &&
-                    incoming().verificationStatus == 'verified' &&
-                    incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'updatedAt'])
-                  )
-                )
+                incoming().verificationStatus == existing().verificationStatus &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'mobile', 'city', 'state', 'agencyName', 'is_online', 'languagePreference', 'pushSubscription', 'updatedAt'])
               ) ||
               (
-                existing().role == 'admin' &&
-                !isAdmin() &&
-                incoming().role == 'supervisor' &&
-                incoming().verificationStatus == existing().verificationStatus &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+                existing().verificationStatus == 'pending' &&
+                incoming().verificationStatus == 'verified' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'updatedAt'])
               )
             )
           )
@@ -595,16 +609,34 @@ service cloud.firestore {
       allow delete: if (isAdmin() || isOwner(existing().ownerUid)) && isValidId(docId);
     }
 
-    // Ride Requirements (LEVEL 1 — NO PASSENGER PII)
+    // Ride Requirements (Strict Supervisor Isolation & Role-Scoped Driver Access)
     match /ride_requirements/{rideId} {
-      allow get: if isValidId(rideId) && (isVerifiedMember() || isOwner(existing().posterUid) || isAdmin());
-      allow list: if isVerifiedMember() || (isVerifiedAuth() && existing().posterUid == request.auth.uid);
+      allow get: if isValidId(rideId) && (
+        isAdmin() ||
+        isOwner(existing().posterUid) ||
+        (
+          isDriver() &&
+          (
+            existing().status in ['open', 'offers_received'] ||
+            ('assignedProviderUid' in existing() && existing().assignedProviderUid == request.auth.uid)
+          )
+        )
+      );
+      allow list: if isAdmin()
+        || (isAuthenticated() && existing().posterUid == request.auth.uid)
+        || (
+          isDriver() &&
+          (
+            existing().status in ['open', 'offers_received'] ||
+            ('assignedProviderUid' in existing() && existing().assignedProviderUid == request.auth.uid)
+          )
+        );
       allow create: if isValidId(rideId)
         && isValidRideRequirement(incoming())
         && incoming().id == rideId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isVerifiedMember()
+        && isSupervisor()
         && (isAdmin() || (incoming().posterUid == request.auth.uid && incoming().status == 'open'));
       allow update: if isValidId(rideId)
         && isValidRideRequirement(incoming())
@@ -626,13 +658,13 @@ service cloud.firestore {
                 )
               ) ||
               (
-                isVerifiedMember() &&
+                isDriver() &&
                 existing().status == 'open' &&
                 incoming().status == 'offers_received' &&
                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
               ) ||
               (
-                isVerifiedMember() &&
+                isDriver() &&
                 existing().status in ['open', 'offers_received'] &&
                 !('acceptedOfferId' in existing()) &&
                 !('assignedProviderUid' in existing()) &&
@@ -642,6 +674,7 @@ service cloud.firestore {
                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedOfferId', 'assignedProviderUid', 'updatedAt'])
               ) ||
               (
+                isDriver() &&
                 'assignedProviderUid' in existing() &&
                 isOwner(existing().assignedProviderUid) &&
                 existing().status in ['assigned', 'in_progress'] &&
@@ -653,17 +686,35 @@ service cloud.firestore {
         );
       allow delete: if isAdmin() && isValidId(rideId);
 
-      // LEVEL 2: Individual Passengers (Strict PII Isolation — Verified Network or Owner or Admin only)
+      // LEVEL 2: Individual Employees (Strict Supervisor Isolation — Poster, Driver on Open/Assigned Ride, or Admin only)
       match /passengers/{passengerId} {
         allow get: if isValidId(rideId) && isValidId(passengerId) && (
           isAdmin() ||
-          isVerifiedMember() ||
-          isOwner(get(/databases/$(database)/documents/ride_requirements/$(rideId)).data.posterUid)
+          isOwner(get(/databases/$(database)/documents/ride_requirements/$(rideId)).data.posterUid) ||
+          (
+            isDriver() &&
+            (
+              get(/databases/$(database)/documents/ride_requirements/$(rideId)).data.status in ['open', 'offers_received'] ||
+              (
+                'assignedProviderUid' in get(/databases/$(database)/documents/ride_requirements/$(rideId)).data &&
+                get(/databases/$(database)/documents/ride_requirements/$(rideId)).data.assignedProviderUid == request.auth.uid
+              )
+            )
+          )
         );
         allow list: if isValidId(rideId) && (
           isAdmin() ||
-          isVerifiedMember() ||
-          (isVerifiedAuth() && existing().posterUid == request.auth.uid)
+          (isAuthenticated() && get(/databases/$(database)/documents/ride_requirements/$(rideId)).data.posterUid == request.auth.uid) ||
+          (
+            isDriver() &&
+            (
+              get(/databases/$(database)/documents/ride_requirements/$(rideId)).data.status in ['open', 'offers_received'] ||
+              (
+                'assignedProviderUid' in get(/databases/$(database)/documents/ride_requirements/$(rideId)).data &&
+                get(/databases/$(database)/documents/ride_requirements/$(rideId)).data.assignedProviderUid == request.auth.uid
+              )
+            )
+          )
         );
         allow create: if isValidId(rideId) && isValidId(passengerId)
           && isValidPassenger(incoming())
@@ -673,7 +724,7 @@ service cloud.firestore {
           && (
             isAdmin() ||
             (
-              isVerifiedMember() &&
+              isSupervisor() &&
               incoming().posterUid == request.auth.uid &&
               get(/databases/$(database)/documents/ride_requirements/$(rideId)).data.posterUid == request.auth.uid
             )
@@ -693,16 +744,42 @@ service cloud.firestore {
         allow delete: if isValidId(rideId) && isValidId(passengerId) && (isAdmin() || isOwner(existing().posterUid));
       }
 
-      // Ordered Pickup Stops
+      // Ordered Pickup Stops (Strict Supervisor Isolation)
       match /pickup_locations/{stopId} {
-        allow get: if isValidId(rideId) && isValidId(stopId) && (isVerifiedMember() || isOwner(existing().posterUid) || isAdmin());
-        allow list: if isValidId(rideId) && (isVerifiedMember() || isAdmin() || (isVerifiedAuth() && existing().posterUid == request.auth.uid));
+        allow get: if isValidId(rideId) && isValidId(stopId) && (
+          isAdmin() ||
+          isOwner(existing().posterUid) ||
+          (
+            isDriver() &&
+            (
+              get(/databases/$(database)/documents/ride_requirements/$(rideId)).data.status in ['open', 'offers_received'] ||
+              (
+                'assignedProviderUid' in get(/databases/$(database)/documents/ride_requirements/$(rideId)).data &&
+                get(/databases/$(database)/documents/ride_requirements/$(rideId)).data.assignedProviderUid == request.auth.uid
+              )
+            )
+          )
+        );
+        allow list: if isValidId(rideId) && (
+          isAdmin() ||
+          (isAuthenticated() && get(/databases/$(database)/documents/ride_requirements/$(rideId)).data.posterUid == request.auth.uid) ||
+          (
+            isDriver() &&
+            (
+              get(/databases/$(database)/documents/ride_requirements/$(rideId)).data.status in ['open', 'offers_received'] ||
+              (
+                'assignedProviderUid' in get(/databases/$(database)/documents/ride_requirements/$(rideId)).data &&
+                get(/databases/$(database)/documents/ride_requirements/$(rideId)).data.assignedProviderUid == request.auth.uid
+              )
+            )
+          )
+        );
         allow create: if isValidId(rideId) && isValidId(stopId)
           && isValidPickupStop(incoming())
           && incoming().rideId == rideId
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/ride_requirements/$(rideId))
-          && (isAdmin() || (isVerifiedMember() && incoming().posterUid == request.auth.uid));
+          && (isAdmin() || (isSupervisor() && incoming().posterUid == request.auth.uid));
         allow update: if isValidId(rideId) && isValidId(stopId)
           && isValidPickupStop(incoming())
           && incoming().rideId == existing().rideId

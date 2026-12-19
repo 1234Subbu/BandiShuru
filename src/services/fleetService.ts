@@ -52,13 +52,6 @@ import {
 import { DEFAULT_BRAND_CONFIG, type BrandConfig } from '../config/brand';
 import { triggerBackgroundPush } from '../lib/webPush';
 
-export const AUTHORIZED_ADMIN_EMAIL = 'byagaribalaraju7@gmail.com';
-export const BOOTSTRAP_ADMIN_EMAIL = AUTHORIZED_ADMIN_EMAIL;
-
-export function isAuthorizedAdminEmail(email?: string | null): boolean {
-  return Boolean(email && email.trim().toLowerCase() === AUTHORIZED_ADMIN_EMAIL);
-}
-
 export function makeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `${prefix}_${Date.now()}_${rand}`;
@@ -321,83 +314,6 @@ export async function getUserProfile(uid: string): Promise<AppUser | null> {
   }
 }
 
-export async function ensureBootstrapAdmin(uid: string, email: string, displayName: string): Promise<AppUser> {
-  if (!isAuthorizedAdminEmail(email)) {
-    throw new Error('Administrator access is restricted to the authorized administrator account.');
-  }
-
-  const existing = await getUserProfile(uid);
-  if (existing) {
-    const needsAgencyRename =
-      existing.agencyName === 'FleetBridge Central Operations' ||
-      existing.agencyName === 'Bandishuru Central Operations';
-    if (existing.role !== 'admin' || existing.verificationStatus !== 'verified' || needsAgencyRename) {
-      try {
-        const nextAgencyName = needsAgencyRename
-          ? 'BandiShuru Central Operations'
-          : existing.agencyName;
-        await updateDoc(doc(db, 'users', uid), {
-          role: 'admin',
-          verificationStatus: 'verified',
-          ...(needsAgencyRename ? { agencyName: nextAgencyName } : {}),
-          updatedAt: serverTimestamp(),
-        });
-        await setDoc(doc(db, 'admins', uid), {
-          ...existing,
-          role: 'admin',
-          verificationStatus: 'verified',
-          ...(needsAgencyRename ? { agencyName: nextAgencyName } : {}),
-          updatedAt: serverTimestamp(),
-        });
-        const refreshed = await getUserProfile(uid);
-        if (refreshed) return refreshed;
-      } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
-      }
-    }
-    return existing;
-  }
-
-  const profile: Record<string, unknown> = {
-    uid,
-    fullName: displayName || 'Platform Administrator',
-    mobile: '+91 40 4890 2200',
-    email,
-    role: 'admin',
-    verificationStatus: 'verified',
-    agencyName: 'BandiShuru Central Operations',
-    city: 'Hyderabad',
-    state: 'Telangana',
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
-
-  try {
-    await setDoc(doc(db, 'users', uid), profile);
-    await setDoc(doc(db, 'admins', uid), profile);
-    const created = await getUserProfile(uid);
-    return created as AppUser;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
-  }
-}
-
-export async function demoteUnauthorizedAdminIfNeeded(user: AppUser): Promise<AppUser> {
-  if (user.role !== 'admin' || isAuthorizedAdminEmail(user.email)) {
-    return user;
-  }
-  try {
-    await updateDoc(doc(db, 'users', user.uid), {
-      role: 'supervisor',
-      updatedAt: serverTimestamp(),
-    });
-    const refreshed = await getUserProfile(user.uid);
-    return refreshed || { ...user, role: 'supervisor' };
-  } catch {
-    return { ...user, role: 'supervisor' };
-  }
-}
-
 export async function registerSupervisorAccount(input: {
   uid: string;
   email: string;
@@ -410,7 +326,6 @@ export async function registerSupervisorAccount(input: {
   registrationNumber?: string;
   referralCode?: string;
 }): Promise<AppUser> {
-  const isBootstrap = isAuthorizedAdminEmail(input.email);
   const status: VerificationStatus = 'verified';
   const agencyId = `agency_${input.uid}`;
   const memberId = `${agencyId}_${input.uid}`;
@@ -423,7 +338,7 @@ export async function registerSupervisorAccount(input: {
         fullName: input.fullName.trim(),
         mobile: input.mobile.trim(),
         email: input.email.trim(),
-        role: isBootstrap ? 'admin' : 'supervisor',
+        role: 'supervisor',
         verificationStatus: status,
         agencyId,
         agencyName: input.agencyName.trim(),
@@ -498,7 +413,6 @@ export async function registerDriverAccount(input: {
   licenceDocumentRef?: string;
   referralCode?: string;
 }): Promise<AppUser> {
-  const isBootstrap = isAuthorizedAdminEmail(input.email);
   const status: VerificationStatus = 'verified';
   const trimmedLicence = input.licenceNumber?.trim() || '';
 
@@ -510,7 +424,7 @@ export async function registerDriverAccount(input: {
         fullName: input.fullName.trim(),
         mobile: input.mobile.trim(),
         email: input.email.trim(),
-        role: isBootstrap ? 'admin' : 'driver',
+        role: 'driver',
         verificationStatus: status,
         city: input.residentialCity.trim(),
         createdAt: serverTimestamp(),
@@ -1008,6 +922,7 @@ export async function createRideRequirement(input: {
       url: '/?section=overview',
       tag: `ride-new-${rideId}`,
       targetRole: 'driver',
+      excludeUids: [input.poster.uid],
     });
 
     await logActivity({
@@ -1536,7 +1451,7 @@ export async function acceptRideDirectly(input: {
         Boolean(rideData.acceptedOfferId) ||
         Boolean(rideData.assignedProviderUid)
       ) {
-        throw new Error('This ride has already been approved and assigned to another driver.');
+        throw new Error('Sorry, this ride was just accepted by another driver.');
       }
 
       // 1. Atomically lock & approve ride for this driver (immediately hides from Available Rides)
@@ -1762,6 +1677,21 @@ export function subscribeTripsForUser(
 ): Unsubscribe {
   if (role === 'admin') {
     const q = query(collection(db, 'trips'), limit(100));
+    return onSnapshot(
+      q,
+      (snap) => {
+        onData(snap.docs.map((d) => d.data() as TripRecord));
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'trips')
+    );
+  }
+
+  if (role === 'supervisor') {
+    const q = query(
+      collection(db, 'trips'),
+      where('posterUid', '==', uid),
+      limit(100)
+    );
     return onSnapshot(
       q,
       (snap) => {
@@ -2235,7 +2165,7 @@ export async function savePushSubscription(
   const docId = `pushsub_${user.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40)}`;
   await setDoc(doc(db, 'notifications', docId), {
     recipientUid: user.uid,
-    title: 'Push Subscription',
+    title: `Push Subscription · ${user.role}`.slice(0, 140),
     message: safeMsg,
     category: 'push_subscription',
     relatedRideId: user.uid,
@@ -2264,7 +2194,7 @@ export async function ensureUserReferralCode(user: AppUser): Promise<string> {
       cleanObj({
         id: docId,
         name: (user.fullName || 'User').trim().slice(0, 140),
-        address: 'Referral Directory',
+        address: 'DUTY:ONLINE',
         city: code,
         state: user.role || 'driver',
         registrationNumber: REFERRAL_INDEX_TAG,
@@ -2279,6 +2209,77 @@ export async function ensureUserReferralCode(user: AppUser): Promise<string> {
     console.warn('Could not sync referral code directory:', error);
     return code;
   }
+}
+
+export async function getDriverDutyStatus(uid: string): Promise<boolean> {
+  if (!uid) return true;
+  try {
+    const snap = await getDoc(doc(db, 'agencies', `ref_${uid}`));
+    if (!snap.exists()) return true;
+    const data = snap.data() as Agency;
+    return data.address !== 'DUTY:OFFLINE';
+  } catch {
+    return true;
+  }
+}
+
+export async function setDriverDutyStatus(user: AppUser, isOnline: boolean): Promise<void> {
+  await ensureUserReferralCode(user);
+  const dutyValue = isOnline ? 'DUTY:ONLINE' : 'DUTY:OFFLINE';
+  const refDoc = doc(db, 'agencies', `ref_${user.uid}`);
+  await updateDoc(refDoc, {
+    address: dutyValue,
+    updatedAt: serverTimestamp(),
+  });
+
+  // Also sync role/duty tag onto the driver's push subscription doc for fast server filtering
+  try {
+    const subDocId = `pushsub_${user.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40)}`;
+    const subRef = doc(db, 'notifications', subDocId);
+    const subSnap = await getDoc(subRef);
+    if (subSnap.exists()) {
+      const existing = subSnap.data() as AppNotification;
+      await setDoc(subRef, {
+        recipientUid: user.uid,
+        title: `Push Subscription · ${user.role} · ${isOnline ? 'online' : 'offline'}`.slice(0, 140),
+        message: existing.message,
+        category: 'push_subscription',
+        relatedRideId: user.uid,
+        read: true,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-fatal if push subscription hasn't been created yet
+  }
+}
+
+export function subscribeOnlineDriversCount(
+  onUpdate: (onlineCount: number, totalDrivers: number) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'agencies'),
+    where('registrationNumber', '==', REFERRAL_INDEX_TAG),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      let total = 0;
+      let online = 0;
+      snap.docs.forEach((d) => {
+        const data = d.data() as Agency;
+        if (data.state === 'driver') {
+          total += 1;
+          if (data.address !== 'DUTY:OFFLINE') online += 1;
+        }
+      });
+      onUpdate(online, total);
+    },
+    () => {
+      onUpdate(0, 0);
+    }
+  );
 }
 
 export async function lookupReferralCode(
@@ -2512,6 +2513,7 @@ export async function fetchAdminOverviewData(): Promise<{
   referrals: ReferralRecord[];
   coinCredits: CoinHistoryEntry[];
   payments: PaymentRecord[];
+  onlineDriversCount: number;
 }> {
   try {
     const [
@@ -2555,11 +2557,17 @@ export async function fetchAdminOverviewData(): Promise<{
       .map(parseCoinEntryFromNotif)
       .filter((c): c is CoinHistoryEntry => Boolean(c));
 
+    const allAgencies = agenciesSnap.docs.map((d) => d.data() as Agency);
+    const onlineDriversCount = allAgencies.filter(
+      (a) =>
+        a.registrationNumber === REFERRAL_INDEX_TAG &&
+        a.state === 'driver' &&
+        a.address !== 'DUTY:OFFLINE'
+    ).length;
+
     return {
       users: usersSnap.docs.map((d) => d.data() as AppUser),
-      agencies: agenciesSnap.docs
-        .map((d) => d.data() as Agency)
-        .filter((a) => a.registrationNumber !== REFERRAL_INDEX_TAG),
+      agencies: allAgencies.filter((a) => a.registrationNumber !== REFERRAL_INDEX_TAG),
       drivers: driversSnap.docs.map((d) => d.data() as DriverProfile),
       vehicles: vehiclesSnap.docs.map((d) => d.data() as Vehicle),
       rides: ridesSnap.docs.map((d) => d.data() as RideRequirement),
@@ -2586,6 +2594,7 @@ export async function fetchAdminOverviewData(): Promise<{
         ...(d.data() as PaymentRecord),
         id: d.id,
       })),
+      onlineDriversCount,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'admin_overview');

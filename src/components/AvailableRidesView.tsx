@@ -25,6 +25,7 @@ interface AvailableRidesViewProps {
   subtitle?: string;
   onAcceptRide?: (ride: RideRequirement) => Promise<void>;
   onAcceptError?: (message: string) => void;
+  onRepeatRide?: (rideId: string) => void;
 }
 
 const PAGE_SIZE = 12;
@@ -83,6 +84,7 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
   subtitle,
   onAcceptRide,
   onAcceptError,
+  onRepeatRide,
 }) => {
   const [page, setPage] = useState(1);
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
@@ -311,16 +313,31 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
                         }}
                       />
                     ) : (
-                      <div className="w-full min-h-[34px] inline-flex items-center justify-center px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700">
-                        {ride.status === 'assigned'
-                          ? 'Approved & Assigned'
-                          : ride.status === 'in_progress'
-                          ? 'Trip In Progress'
-                          : ride.status === 'completed'
-                          ? 'Completed'
-                          : ride.status === 'cancelled'
-                          ? 'Cancelled'
-                          : 'Open for Drivers'}
+                      <div className="space-y-1.5">
+                        <div className="w-full min-h-[34px] inline-flex items-center justify-center px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700">
+                          {ride.status === 'assigned'
+                            ? 'Approved & Assigned'
+                            : ride.status === 'in_progress'
+                            ? 'Trip In Progress'
+                            : ride.status === 'completed'
+                            ? 'Completed'
+                            : ride.status === 'cancelled'
+                            ? 'Cancelled'
+                            : 'Open for Drivers'}
+                        </div>
+                        {onlyMine &&
+                          onRepeatRide &&
+                          ['completed', 'cancelled', 'open', 'offers_received'].includes(
+                            ride.status
+                          ) && (
+                            <button
+                              type="button"
+                              onClick={() => onRepeatRide(ride.id)}
+                              className="w-full min-h-[34px] inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-bold rounded-lg bg-sky-50 text-[#0284C7] border border-sky-200 hover:bg-sky-100 transition-colors"
+                            >
+                              🔄 Repeat Ride
+                            </button>
+                          )}
                       </div>
                     )}
                   </div>

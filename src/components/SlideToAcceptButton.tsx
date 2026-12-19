@@ -9,7 +9,7 @@ interface SlideToAcceptButtonProps {
 
 const HANDLE_WIDTH = 40;
 const TRACK_PADDING = 4;
-const ACCEPT_THRESHOLD = 0.85;
+const ACCEPT_THRESHOLD = 0.8;
 
 /**
  * Interactive left-to-right slide confirmation control.
@@ -23,6 +23,7 @@ export const SlideToAcceptButton: React.FC<SlideToAcceptButtonProps> = ({
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
+  const committedRef = useRef(false);
   const startXRef = useRef(0);
   const maxTravelRef = useRef(0);
   const currentXRef = useRef(0);
@@ -68,6 +69,36 @@ export const SlideToAcceptButton: React.FC<SlideToAcceptButtonProps> = ({
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
+  const triggerAccepted = useCallback(
+    async (maxTravel: number) => {
+      if (committedRef.current || isApproved || isSubmitting) return;
+      committedRef.current = true;
+      draggingRef.current = false;
+      setIsDragging(false);
+      currentXRef.current = maxTravel;
+      setDragX(maxTravel);
+      // Crisp haptic feedback + instant 0ms emerald-green accepted state
+      try {
+        navigator.vibrate?.(50);
+      } catch {
+        // Ignore unsupported vibration API
+      }
+      setIsApproved(true);
+      setIsSubmitting(true);
+      try {
+        await onAccept();
+      } catch {
+        committedRef.current = false;
+        setIsApproved(false);
+        currentXRef.current = 0;
+        setDragX(0);
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [isApproved, isSubmitting, onAccept]
+  );
+
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current) return;
     e.stopPropagation();
@@ -76,6 +107,14 @@ export const SlideToAcceptButton: React.FC<SlideToAcceptButtonProps> = ({
     const clamped = Math.max(0, Math.min(maxTravel, rawX));
     currentXRef.current = clamped;
     setDragX(clamped);
+
+    // Fire instantaneously on fast swipe crossing 80% threshold
+    if (maxTravel > 0 && clamped / maxTravel >= ACCEPT_THRESHOLD) {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      void triggerAccepted(maxTravel);
+    }
   };
 
   const resetHandle = () => {
@@ -101,18 +140,7 @@ export const SlideToAcceptButton: React.FC<SlideToAcceptButtonProps> = ({
       return;
     }
 
-    currentXRef.current = maxTravel;
-    setDragX(maxTravel);
-    setIsSubmitting(true);
-    try {
-      await onAccept();
-      setIsApproved(true);
-    } catch {
-      setIsApproved(false);
-      resetHandle();
-    } finally {
-      setIsSubmitting(false);
-    }
+    await triggerAccepted(maxTravel);
   };
 
   const maxTravel = maxTravelRef.current || 1;
@@ -129,7 +157,8 @@ export const SlideToAcceptButton: React.FC<SlideToAcceptButtonProps> = ({
       aria-valuemax={100}
       aria-valuenow={Math.round(progressRatio * 100)}
       aria-disabled={disabled || isSubmitting || isApproved}
-      className={`relative h-10 w-full rounded-xl overflow-hidden select-none touch-none border transition-colors ${
+      style={{ touchAction: 'pan-y' }}
+      className={`relative h-10 w-full rounded-xl overflow-hidden select-none border transition-colors duration-150 ${
         isApproved
           ? 'bg-emerald-600 border-emerald-500'
           : 'bg-[#0A192F] border-slate-800/80 shadow-inner'
@@ -141,9 +170,10 @@ export const SlideToAcceptButton: React.FC<SlideToAcceptButtonProps> = ({
         style={{
           width: `${Math.max(0, fillWidth)}px`,
           opacity: isApproved ? 1 : 0.25 + progressRatio * 0.75,
+          willChange: 'width, opacity',
           transition: isDragging
             ? 'none'
-            : 'width 320ms cubic-bezier(0.22, 1.35, 0.36, 1), opacity 200ms ease',
+            : 'width 220ms cubic-bezier(0.22, 1.35, 0.36, 1), opacity 150ms ease',
         }}
       />
 
@@ -167,7 +197,7 @@ export const SlideToAcceptButton: React.FC<SlideToAcceptButtonProps> = ({
           {isApproved ? (
             <>
               <Check className="w-3.5 h-3.5" />
-              Approved &amp; Assigned
+              Ride Accepted!
             </>
           ) : isSubmitting ? (
             'Approving Ride...'
@@ -202,11 +232,13 @@ export const SlideToAcceptButton: React.FC<SlideToAcceptButtonProps> = ({
         style={{
           width: `${HANDLE_WIDTH}px`,
           transform: `translate3d(${dragX}px, 0, 0)`,
+          willChange: 'transform',
+          touchAction: 'pan-y',
           transition: isDragging
             ? 'none'
-            : 'transform 340ms cubic-bezier(0.22, 1.35, 0.36, 1)',
+            : 'transform 220ms cubic-bezier(0.22, 1.35, 0.36, 1)',
         }}
-        className="absolute top-1 left-1 h-8 touch-none"
+        className="absolute top-1 left-1 h-8"
       >
         {/* Inner Thumb (nudges gently right when idle; stops immediately while dragging) */}
         <div

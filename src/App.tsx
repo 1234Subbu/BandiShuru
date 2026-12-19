@@ -5,11 +5,8 @@ import { auth, testFirestoreConnection } from './lib/firebase';
 import { DEFAULT_BRAND_CONFIG, type BrandConfig } from './config/brand';
 import {
   autoVerifyPendingAccount,
-  demoteUnauthorizedAdminIfNeeded,
-  ensureBootstrapAdmin,
   getBrandConfig,
   getUserProfile,
-  isAuthorizedAdminEmail,
 } from './services/fleetService';
 import type { AppUser } from './types/fleet';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -32,15 +29,6 @@ export default function App() {
     setLoadingProfile(true);
     try {
       let profile = await getUserProfile(fbUser.uid);
-      if (isAuthorizedAdminEmail(fbUser.email)) {
-        profile = await ensureBootstrapAdmin(
-          fbUser.uid,
-          fbUser.email!,
-          fbUser.displayName || 'Administrator'
-        );
-      } else if (profile && profile.role === 'admin') {
-        profile = await demoteUnauthorizedAdminIfNeeded(profile);
-      }
       if (profile && profile.verificationStatus === 'pending') {
         profile = await autoVerifyPendingAccount(profile);
       }
@@ -71,9 +59,7 @@ export default function App() {
     appUser.verificationStatus === 'verified';
 
   const isAdminUser =
-    Boolean(isAuthorizedDashboardUser) &&
-    appUser?.role === 'admin' &&
-    isAuthorizedAdminEmail(appUser?.email);
+    Boolean(isAuthorizedDashboardUser) && appUser?.role === 'admin';
 
   useEffect(() => {
     if (!authReady || loadingProfile) return;
