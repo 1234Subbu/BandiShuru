@@ -55,6 +55,7 @@ import {
   initNotificationAudioUnlock,
   playNotificationChime,
 } from '../lib/notificationSound';
+import { usePwaInstall } from '../lib/usePwaInstall';
 import { PostRideForm, type PostRidePrefill } from './PostRideForm';
 import { AICoPilotAssistant } from './AICoPilotAssistant';
 import { AvailableRidesView } from './AvailableRidesView';
@@ -160,6 +161,153 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [startingTripId, setStartingTripId] = useState<string | null>(null);
   const [dashboardCompletedTrip, setDashboardCompletedTrip] = useState<TripRecord | null>(null);
   const [postRidePrefill, setPostRidePrefill] = useState<PostRidePrefill | null>(null);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const pwa = usePwaInstall();
+  const lastBackPressRef = useRef<number>(0);
+  const historyPushedForOverlayRef = useRef<boolean>(false);
+  const navStateRef = useRef<{
+    section: NavSection;
+    homeSection: NavSection;
+    hasModal: boolean;
+    aiDrawerOpen: boolean;
+    dashboardActiveTrip: TripRecord | null;
+    driverDetailsTrip: TripRecord | null;
+    dashboardCompletedTrip: TripRecord | null;
+    mobileMenuOpen: boolean;
+    profileMenuOpen: boolean;
+    showIosTip: boolean;
+  }>({
+    section: 'overview',
+    homeSection: isAdmin ? 'admin_console' : 'overview',
+    hasModal: false,
+    aiDrawerOpen: false,
+    dashboardActiveTrip: null,
+    driverDetailsTrip: null,
+    dashboardCompletedTrip: null,
+    mobileMenuOpen: false,
+    profileMenuOpen: false,
+    showIosTip: false,
+  });
+
+  // Keep latest nav/modal state in ref for popstate hardware back button handling
+  const homeSection: NavSection = isAdmin ? 'admin_console' : 'overview';
+  const hasAnyModalOpen = Boolean(
+    aiDrawerOpen ||
+      dashboardActiveTrip ||
+      driverDetailsTrip ||
+      dashboardCompletedTrip ||
+      mobileMenuOpen ||
+      profileMenuOpen ||
+      pwa.showIosTip
+  );
+  navStateRef.current = {
+    section,
+    homeSection,
+    hasModal: hasAnyModalOpen,
+    aiDrawerOpen,
+    dashboardActiveTrip,
+    driverDetailsTrip,
+    dashboardCompletedTrip,
+    mobileMenuOpen,
+    profileMenuOpen,
+    showIosTip: pwa.showIosTip,
+  };
+
+  // Push a clean history entry when opening secondary screens or modals/drawers
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const isSecondary = section !== homeSection;
+    if (isSecondary || hasAnyModalOpen) {
+      if (!historyPushedForOverlayRef.current) {
+        window.history.pushState(
+          { bsNav: true, section, modal: hasAnyModalOpen },
+          '',
+          window.location.pathname + window.location.search
+        );
+        historyPushedForOverlayRef.current = true;
+      }
+    } else {
+      historyPushedForOverlayRef.current = false;
+    }
+  }, [section, homeSection, hasAnyModalOpen]);
+
+  // Hardware/browser Back button handler with Priority 1 (close modal/drawer), Priority 2 (return home), Priority 3 (double-back exit guard)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!window.history.state || !window.history.state.bsGuard) {
+      window.history.replaceState({ bsGuard: true }, '', window.location.pathname + window.location.search);
+      window.history.pushState({ bsReady: true }, '', window.location.pathname + window.location.search);
+    }
+
+    const handlePopState = () => {
+      const s = navStateRef.current;
+
+      // Priority 1: Close topmost modal / popup / drawer
+      if (s.showIosTip) {
+        pwa.setShowIosTip(false);
+        historyPushedForOverlayRef.current = false;
+        window.history.pushState({ bsReady: true }, '', window.location.pathname + window.location.search);
+        return;
+      }
+      if (s.aiDrawerOpen) {
+        setAiDrawerOpen(false);
+        historyPushedForOverlayRef.current = false;
+        window.history.pushState({ bsReady: true }, '', window.location.pathname + window.location.search);
+        return;
+      }
+      if (s.dashboardActiveTrip) {
+        setDashboardActiveTrip(null);
+        historyPushedForOverlayRef.current = false;
+        window.history.pushState({ bsReady: true }, '', window.location.pathname + window.location.search);
+        return;
+      }
+      if (s.driverDetailsTrip) {
+        setDriverDetailsTrip(null);
+        historyPushedForOverlayRef.current = false;
+        window.history.pushState({ bsReady: true }, '', window.location.pathname + window.location.search);
+        return;
+      }
+      if (s.dashboardCompletedTrip) {
+        setDashboardCompletedTrip(null);
+        historyPushedForOverlayRef.current = false;
+        window.history.pushState({ bsReady: true }, '', window.location.pathname + window.location.search);
+        return;
+      }
+      if (s.mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        historyPushedForOverlayRef.current = false;
+        window.history.pushState({ bsReady: true }, '', window.location.pathname + window.location.search);
+        return;
+      }
+      if (s.profileMenuOpen) {
+        setProfileMenuOpen(false);
+        historyPushedForOverlayRef.current = false;
+        window.history.pushState({ bsReady: true }, '', window.location.pathname + window.location.search);
+        return;
+      }
+
+      // Priority 2: Return from secondary tab/screen back to main Dashboard
+      if (s.section !== s.homeSection) {
+        setSection(s.homeSection);
+        historyPushedForOverlayRef.current = false;
+        window.history.pushState({ bsReady: true }, '', window.location.pathname + window.location.search);
+        return;
+      }
+
+      // Priority 3: Double-back protection on Main Dashboard
+      const now = Date.now();
+      if (now - lastBackPressRef.current < 2000) {
+        return;
+      }
+      lastBackPressRef.current = now;
+      window.history.pushState({ bsReady: true }, '', window.location.pathname + window.location.search);
+      setToastMsg('Press back again to exit BandiShuru');
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [celebration, setCelebration] = useState<DispatchCelebrationData | null>(null);
@@ -879,6 +1027,19 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                         role="menuitem"
                         onClick={() => {
                           setProfileMenuOpen(false);
+                          void pwa.triggerInstall();
+                        }}
+                        className="w-full px-3 py-2 text-left text-xs font-semibold text-[#0284C7] hover:bg-sky-50 rounded-xl flex items-center gap-2"
+                      >
+                        <span>📲</span>
+                        <span>Install BandiShuru App</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
                           void logOutUser();
                         }}
                         className="w-full px-3 py-2 text-left text-xs font-semibold text-red-700 hover:bg-red-50 rounded-xl flex items-center gap-2.5"
@@ -976,6 +1137,18 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 <span>🪙 Refer &amp; Earn</span>
                 <span className="font-mono-num text-xs font-bold">{coinsBalance} Coins</span>
               </button>
+              {!pwa.isInstalled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void pwa.triggerInstall();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2 text-left text-sm font-semibold text-[#0284C7] bg-sky-50 border border-sky-200/80 rounded-xl flex items-center gap-2"
+                >
+                  <span>📲 Install BandiShuru App</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1069,6 +1242,45 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
       {/* Main Content Viewport */}
       <main className="flex-1 w-full max-w-[1320px] mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-5 pb-20 sm:pb-8">
+        {/* Subtle Dismissible PWA Install Banner */}
+        <AnimatePresence>
+          {pwa.showBanner && (
+            <motion.div
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.18 }}
+              className="mb-3 rounded-xl px-3.5 py-2.5 bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#0C4A6E] text-white border border-emerald-400/35 flex items-center justify-between gap-2.5 shadow-sm"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-white truncate">
+                  📲 Install BandiShuru App
+                </p>
+                <p className="text-[11px] text-sky-200/90 truncate">
+                  Full-screen access from your home screen.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void pwa.triggerInstall()}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold whitespace-nowrap"
+                >
+                  Install
+                </button>
+                <button
+                  type="button"
+                  onClick={pwa.dismissBanner}
+                  aria-label="Dismiss install banner"
+                  className="p-1 text-sky-200 hover:text-white rounded-lg"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Top Active Ride Banner Popup (shown on secondary pages; Dashboard shows minimal cards below) */}
         <AnimatePresence>
           {section !== 'overview' && startedDriverTrip && !dashboardActiveTrip && (
@@ -1866,6 +2078,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         coinsBalance={coinsBalance}
         isAdmin={isAdmin}
         aboveMobilePostButton={false}
+        open={aiDrawerOpen}
+        onOpenChange={setAiDrawerOpen}
         onNavigateActiveRides={() => {
           setMyRidesTab('assigned_trips');
           setSection('my_rides');
@@ -1888,6 +2102,53 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         trip={driverDetailsTrip}
         onClose={() => setDriverDetailsTrip(null)}
       />
+
+      {/* iPhone Safari / Manual Add to Home Screen Tooltip Modal */}
+      <AnimatePresence>
+        {pwa.showIosTip && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => pwa.setShowIosTip(false)}
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[#0A192F]">
+                  📲 Install BandiShuru App
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => pwa.setShowIosTip(false)}
+                  aria-label="Close install instructions"
+                  className="p-1 text-slate-400 hover:text-slate-700 rounded-lg"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                {pwa.isIos
+                  ? "Tap the Share icon at the bottom of Safari, then select 'Add to Home Screen'."
+                  : "Open your browser menu (⋮) and tap 'Install app' or 'Add to Home screen'."}
+              </p>
+              <button
+                type="button"
+                onClick={() => pwa.setShowIosTip(false)}
+                className="w-full py-2 rounded-xl bg-[#0A192F] text-white text-xs font-bold hover:opacity-95"
+              >
+                Got it
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Active Ride Details Modal opened from Dashboard Popup or Start Ride */}
       <ActiveRideModal

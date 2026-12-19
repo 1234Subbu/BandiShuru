@@ -29,6 +29,8 @@ interface AICoPilotAssistantProps {
   coinsBalance: number;
   isAdmin: boolean;
   aboveMobilePostButton: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onNavigateActiveRides: () => void;
   onNavigatePendingPayments: () => void;
   onNavigateReferAndEarn: () => void;
@@ -328,12 +330,28 @@ export const AICoPilotAssistant: React.FC<AICoPilotAssistantProps> = ({
   notifications,
   coinsBalance,
   aboveMobilePostButton,
+  open: controlledOpen,
+  onOpenChange,
   onNavigateActiveRides,
   onNavigatePendingPayments,
   onNavigateReferAndEarn,
   onPrefillPostRide,
 }) => {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const [showIntroLabel, setShowIntroLabel] = useState(true);
+  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const setOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(open) : next;
+    if (controlledOpen === undefined) setInternalOpen(resolved);
+    onOpenChange?.(resolved);
+  };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setShowIntroLabel(false);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [lang, setLang] = useState<AssistantLang>(() => {
     if (typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('te')) {
       return 'te';
@@ -875,7 +893,13 @@ export const AICoPilotAssistant: React.FC<AICoPilotAssistantProps> = ({
                 className="w-full h-full object-cover scale-[1.34]"
               />
             </span>
-            <span className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap text-xs font-bold tracking-wide transition-all duration-200 group-hover:max-w-[72px] group-hover:opacity-100 group-hover:pl-2 group-hover:pr-2.5 group-focus-visible:max-w-[72px] group-focus-visible:opacity-100 group-focus-visible:pl-2 group-focus-visible:pr-2.5">
+            <span
+              className={`overflow-hidden whitespace-nowrap text-xs font-bold tracking-wide transition-all duration-300 ease-out ${
+                showIntroLabel
+                  ? 'max-w-[72px] opacity-100 pl-2 pr-2.5'
+                  : 'max-w-0 opacity-0 group-hover:max-w-[72px] group-hover:opacity-100 group-hover:pl-2 group-hover:pr-2.5 group-focus-visible:max-w-[72px] group-focus-visible:opacity-100 group-focus-visible:pl-2 group-focus-visible:pr-2.5'
+              }`}
+            >
               Buddy
             </span>
           </>
