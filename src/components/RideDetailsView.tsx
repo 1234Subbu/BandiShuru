@@ -20,15 +20,18 @@ import {
 } from 'lucide-react';
 import {
   VEHICLE_TYPES,
+  extractEscortInfo,
   extractTripShiftTime,
   extractTripShiftType,
   formatPaymentTypeLabel,
+  formatTripStatusLabel,
   stripInternalMeta,
   type AppUser,
   type PassengerRecord,
   type PickupStop,
   type RideRequirement,
   type TripRecord,
+  type TripStatusHistoryEntry,
   type Vehicle,
   type VehicleOffer,
   type VehicleType,
@@ -39,6 +42,7 @@ import {
   getOffersForRide,
   getRidePassengers,
   getRidePickupStops,
+  getTripStatusHistory,
   isAuthorizedAdminEmail,
   logActivity,
   rejectVehicleOffer,
@@ -88,10 +92,14 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
   const [passengers, setPassengers] = useState<PassengerRecord[]>([]);
   const [stops, setStops] = useState<PickupStop[]>([]);
   const [offers, setOffers] = useState<VehicleOffer[]>([]);
+  const [tripHistory, setTripHistory] = useState<TripStatusHistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [showRouteMap, setShowRouteMap] = useState(false);
   const [savingStops, setSavingStops] = useState(false);
   const [busyOfferId, setBusyOfferId] = useState<string | null>(null);
+
+  const rideShiftType = extractTripShiftType(ride.specialInstructions);
+  const isLogoutRide = rideShiftType === 'Logout';
 
   const isAssignedDriver =
     Boolean(ride.assignedProviderUid && ride.assignedProviderUid === currentUser.uid) ||
@@ -130,7 +138,7 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
   const [actionBanner, setActionBanner] = useState('');
 
   const [showReportModal, setShowReportModal] = useState(false);
-  const [reportCategory, setReportCategory] = useState('Incorrect Passenger / Pickup Info');
+  const [reportCategory, setReportCategory] = useState('Incorrect Employee / Pickup Info');
   const [reportDesc, setReportDesc] = useState('');
   const [reportSubmitting, setReportSubmitting] = useState(false);
 
@@ -161,7 +169,7 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
             action: 'PASSENGER_CONTACT_ACCESSED',
             entityType: 'ride_requirement',
             entityId: ride.id,
-            details: `Viewed manifest for ${ride.rideCode} (${pax.length} passengers)`,
+            details: `Viewed manifest for ${ride.rideCode} (${pax.length} employees)`,
           });
         }
       } else {
@@ -177,6 +185,24 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
     void loadDetails();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ride.id]);
+
+  useEffect(() => {
+    if (!assignedTrip?.id) {
+      setTripHistory([]);
+      return;
+    }
+    let active = true;
+    void getTripStatusHistory(assignedTrip.id)
+      .then((rows) => {
+        if (active) setTripHistory(rows);
+      })
+      .catch(() => {
+        if (active) setTripHistory([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [assignedTrip?.id, assignedTrip?.status]);
 
   useEffect(() => {
     if (focusSection === 'offers' && !loading) {
@@ -485,10 +511,10 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
             </dd>
           </div>
           <div>
-            <dt className="text-[10px] font-medium text-slate-500">Passengers &amp; Vehicle</dt>
+            <dt className="text-[10px] font-medium text-slate-500">Employees &amp; Vehicle</dt>
             <dd className="font-semibold font-mono-num text-[#0F172A] mt-0.5">
-              {ride.passengerCount} Pax · {ride.vehiclesRequired}{' '}
-              {ride.vehiclesRequired === 1 ? 'Vehicle' : 'Vehicles'}
+              {ride.passengerCount} {ride.passengerCount === 1 ? 'Employee' : 'Employees'} ·{' '}
+              {ride.vehiclesRequired} {ride.vehiclesRequired === 1 ? 'Vehicle' : 'Vehicles'}
               {ride.vehicleType ? ` (${ride.vehicleType})` : ''}
             </dd>
           </div>
@@ -500,6 +526,17 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
                 · {formatPaymentTypeLabel(ride.paymentType, ride.paymentNotes)}
               </span>
             </dd>
+            {(() => {
+              const escort = extractEscortInfo(ride.specialInstructions, ride.paymentNotes);
+              if (!escort.escortRequired) return null;
+              return (
+                <dd className="mt-1">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#DCFCE7] text-[#15803D] text-[11px] font-bold">
+                    👮 Escort Included (+ ₹{escort.escortAmount})
+                  </span>
+                </dd>
+              );
+            })()}
           </div>
           {[
             ride.luggageRequirements,
@@ -527,33 +564,66 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-          className="surface-card rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 border-emerald-200/80 bg-emerald-50/40"
+          className="surface-card rounded-xl p-3.5 space-y-3 border-emerald-200/80 bg-emerald-50/35"
         >
-          <div className="min-w-0 space-y-0.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800">
-                <CheckCircle2 className="w-3 h-3" />
-                {assignedTrip.status}
-              </span>
-              <span className="text-xs font-bold text-[#0A192F] truncate">
-                Driver: {assignedTrip.driverName || assignedTrip.providerName || 'Assigned Driver'}
-              </span>
-              {assignedTrip.vehicleRegistration && (
-                <span className="text-[11px] font-mono-num text-slate-600">
-                  · {assignedTrip.vehicleRegistration}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                  <CheckCircle2 className="w-3 h-3" />
+                  {assignedTrip.status}
                 </span>
-              )}
+                <span className="text-xs font-bold text-[#0A192F] truncate">
+                  Driver: {assignedTrip.driverName || assignedTrip.providerName || 'Assigned Driver'}
+                </span>
+                {assignedTrip.vehicleRegistration && (
+                  <span className="text-[11px] font-mono-num text-slate-600">
+                    · {assignedTrip.vehicleRegistration}
+                  </span>
+                )}
+              </div>
             </div>
+
+            {assignedTrip.driverContact && (
+              <a
+                href={`tel:${assignedTrip.driverContact}`}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white text-[#0284C7] border border-sky-200 text-xs font-bold hover:bg-sky-50 shrink-0"
+              >
+                <Phone className="w-3 h-3" />
+                {assignedTrip.driverContact} · Call
+              </a>
+            )}
           </div>
 
-          {assignedTrip.driverContact && (
-            <a
-              href={`tel:${assignedTrip.driverContact}`}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white text-[#0284C7] border border-sky-200 text-xs font-bold hover:bg-sky-50 shrink-0"
-            >
-              <Phone className="w-3 h-3" />
-              {assignedTrip.driverContact} · Call
-            </a>
+          {tripHistory.length > 0 && (
+            <div className="pt-2.5 border-t border-emerald-200/70 space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-900/80">
+                Ride Timeline ({tripHistory.length})
+              </p>
+              <ol className="space-y-1.5 border-l-2 border-emerald-300 ml-1.5 pl-3">
+                {tripHistory.map((step, idx) => (
+                  <li key={step.id || idx} className="relative flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                    <span className="absolute -left-[17px] top-1.5 w-2 h-2 rounded-full bg-emerald-600 ring-2 ring-white" />
+                    <div className="min-w-0">
+                      <span className="font-bold text-[#0A192F]">
+                        {formatTripStatusLabel(step.status)}
+                      </span>
+                      {step.note && (
+                        <span className="text-slate-600 ml-1.5">
+                          ·{' '}
+                          {formatTripStatusLabel(
+                            step.note.replace(/\s*\[pax:[^\]]+\]/gi, '').trim()
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] font-mono-num text-slate-500 shrink-0">
+                      {formatFirestoreTime(step.createdAt)}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
           )}
         </motion.section>
       )}
@@ -568,7 +638,7 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
         >
           <Lock className="w-4 h-4 text-[#0284C7] shrink-0" />
           <p className="text-xs font-semibold text-[#0F172A]">
-            Passenger details &amp; route unlock after ride approval.
+            Employee details &amp; route unlock after ride approval.
           </p>
         </motion.section>
       )}
@@ -585,7 +655,9 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
                 className="surface-card rounded-xl p-3.5 space-y-2.5"
               >
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                  <h2 className="text-sm font-bold text-[#0F172A]">Route &amp; Pickup Points</h2>
+                  <h2 className="text-sm font-bold text-[#0F172A]">
+                    {isLogoutRide ? 'Route & Drop Points' : 'Route & Pickup Points'}
+                  </h2>
                   <a
                     href={googleMapsDirectionsUrl}
                     target="_blank"
@@ -633,7 +705,7 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
                                 ? 'Origin'
                                 : stop.stopType === 'destination'
                                 ? 'Destination'
-                                : `${stop.passengerName || 'Passenger'}${
+                                : `${isLogoutRide ? 'Drop' : 'Pickup'} · ${stop.passengerName || 'Employee'}${
                                     stop.landmark ? ` · ${stop.landmark}` : ''
                                   }`}
                             </p>
@@ -669,7 +741,7 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
             )}
           </AnimatePresence>
 
-          {/* Individual Passenger Cards */}
+          {/* Individual Employee Cards */}
           <motion.section
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -678,10 +750,13 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
               <h2 className="text-sm font-bold text-[#0F172A]">
-                Passengers ({passengers.length})
+                Employees List ({passengers.length})
               </h2>
               <span className="text-[11px] font-medium text-slate-500">
-                Drop: <strong className="text-[#0A192F]">{ride.finalDropLocation}</strong>
+                {isLogoutRide ? 'Pickup:' : 'Drop:'}{' '}
+                <strong className="text-[#0A192F]">
+                  {isLogoutRide ? ride.mainPickupLocation : ride.finalDropLocation}
+                </strong>
               </span>
             </div>
 
@@ -692,7 +767,7 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
                 ))}
               </div>
             ) : passengers.length === 0 ? (
-              <p className="text-xs text-slate-500">No passenger details attached.</p>
+              <p className="text-xs text-slate-500">No employee details attached.</p>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {passengers.map((p, idx) => (
@@ -729,7 +804,12 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
                     <div className="pt-1.5 border-t border-slate-200/80 text-[11px] flex items-start gap-1">
                       <MapPin className="w-3 h-3 text-emerald-600 mt-0.5 shrink-0" />
                       <div className="min-w-0">
-                        <span className="font-semibold text-[#0F172A]">{p.pickupLocation}</span>
+                        <span className="text-slate-500 mr-1">
+                          {isLogoutRide ? 'Drop:' : 'Pickup:'}
+                        </span>
+                        <span className="font-semibold text-[#0F172A]">
+                          {isLogoutRide ? p.dropLocation : p.pickupLocation}
+                        </span>
                         {p.pickupLandmark && (
                           <span className="text-slate-500"> ({p.pickupLandmark})</span>
                         )}
@@ -1137,7 +1217,7 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
                     onChange={(e) => setReportCategory(e.target.value)}
                     className="w-full px-3 py-2 text-sm input-field"
                   >
-                    <option>Incorrect Passenger / Pickup Info</option>
+                    <option>Incorrect Employee / Pickup Info</option>
                     <option>Unreachable Supervisor Contact</option>
                     <option>Suspicious or Duplicate Listing</option>
                     <option>Payment Term Discrepancy</option>

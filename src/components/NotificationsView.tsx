@@ -1,12 +1,13 @@
 import React, { useMemo } from 'react';
 import { motion } from 'motion/react';
-import { ArrowRight, Bell, Navigation, Truck, XCircle } from 'lucide-react';
-import type { AppNotification } from '../types/fleet';
+import { ArrowRight, Bell, CheckCircle2, Navigation, Truck, XCircle } from 'lucide-react';
+import { stripInternalNotifTags, type AppNotification, type TripRecord } from '../types/fleet';
 import { markNotificationRead } from '../services/fleetService';
 import { formatFirestoreTime } from '../lib/firebase';
 
 interface NotificationsViewProps {
   notifications: AppNotification[];
+  trips?: TripRecord[];
   onOpenRideId?: (rideId: string, focusSection?: 'offers') => void;
 }
 
@@ -58,6 +59,7 @@ function getDateGroupInfo(date: Date | null): { key: string; label: string } {
 
 export const NotificationsView: React.FC<NotificationsViewProps> = ({
   notifications,
+  trips = [],
   onOpenRideId,
 }) => {
   const handleMarkSingleRead = (notification: AppNotification) => {
@@ -73,6 +75,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     const byKey = new Map<string, { key: string; label: string; items: AppNotification[] }>();
 
     for (const item of notifications) {
+      if (item.category === 'referral_bound') continue;
       const { key, label } = getDateGroupInfo(parseNotificationDate(item.createdAt));
       let group = byKey.get(key);
       if (!group) {
@@ -86,16 +89,18 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     return groups;
   }, [notifications]);
 
+  const visibleNotifications = notifications.filter((n) => n.category !== 'referral_bound');
+
   return (
     <div className="max-w-4xl space-y-6">
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-2xl font-bold text-[#0F172A]">Notifications</h1>
         <span className="text-xs font-mono-num font-semibold text-[#0284C7]">
-          {notifications.filter((n) => !n.read).length} unread
+          {visibleNotifications.filter((n) => !n.read).length} unread
         </span>
       </div>
 
-      {notifications.length === 0 ? (
+      {visibleNotifications.length === 0 ? (
         <div className="surface-card rounded-2xl p-12 text-center">
           <div className="w-12 h-12 rounded-2xl bg-sky-50 text-[#0284C7] flex items-center justify-center mx-auto mb-3">
             <Bell className="w-6 h-6" />
@@ -127,6 +132,14 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                     n.category === 'offer_closed' ||
                     n.title.toLowerCase().includes('requirement assigned') ||
                     n.title.toLowerCase().includes('not assigned');
+                  const linkedTrip = n.relatedRideId
+                    ? trips.find((t) => t.rideId === n.relatedRideId)
+                    : undefined;
+                  const isCompletedRide =
+                    linkedTrip?.status === 'Trip Completed' ||
+                    n.title.toLowerCase().includes('trip completed') ||
+                    n.message.toLowerCase().includes('trip completed') ||
+                    n.message.toLowerCase().includes('completed the ride');
 
                   const cleanTitle = isOfferClosed
                     ? n.title.toLowerCase().includes('not assigned')
@@ -136,11 +149,12 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                         .replace(/\s*\(?(?:for\s+)?BS-\d{4}-\d+\)?/gi, '')
                         .trim();
 
-                  const cleanMessage = isOfferClosed
+                  const rawMessage = isOfferClosed
                     ? n.message.toLowerCase().includes('not assigned')
                       ? n.message.replace(/\bBS-\d{4}-\d+\b/gi, 'This ride').trim()
                       : 'You were not assigned for this ride. It has been assigned to another vehicle.'
                     : n.message.replace(/\s*\(?\bBS-\d{4}-\d+\b\)?/gi, '').trim();
+                  const cleanMessage = stripInternalNotifTags(rawMessage);
 
                   return (
                     <motion.div
@@ -200,6 +214,19 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                               <span>Check Offer</span>
                               <ArrowRight className="w-3.5 h-3.5" />
                             </motion.button>
+                          ) : isCompletedRide ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleMarkSingleRead(n);
+                                onOpenRideId(n.relatedRideId!);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Completed Ride</span>
+                            </button>
                           ) : (
                             <motion.button
                               whileHover={{ y: -1 }}

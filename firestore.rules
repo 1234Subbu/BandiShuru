@@ -898,10 +898,20 @@ service cloud.firestore {
       allow update: if isValidId(notificationId)
         && isValidNotification(incoming())
         && incoming().recipientUid == existing().recipientUid
-        && incoming().createdAt == existing().createdAt
         && (
           isAdmin() ||
-          (isOwner(existing().recipientUid) && incoming().diff(existing()).affectedKeys().hasOnly(['read']))
+          (
+            isOwner(existing().recipientUid) &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          ) ||
+          (
+            isVerifiedMember() &&
+            'relatedRideId' in existing() &&
+            incoming().relatedRideId == existing().relatedRideId &&
+            incoming().createdAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'category', 'read', 'createdAt'])
+          )
         );
       allow delete: if isAdmin() || (isValidId(notificationId) && isOwner(existing().recipientUid));
     }

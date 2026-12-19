@@ -19,19 +19,21 @@ import {
 } from 'lucide-react';
 import { BrandMark, BrandWordmark } from './BrandMark';
 import type { BrandConfig } from '../config/brand';
-import type {
-  AppNotification,
-  AppUser,
-  PaymentRecord,
-  RideRequirement,
-  TripRecord,
-  Vehicle,
-  VehicleOffer,
+import {
+  parseCoinEntryFromNotif,
+  type AppNotification,
+  type AppUser,
+  type PaymentRecord,
+  type RideRequirement,
+  type TripRecord,
+  type Vehicle,
+  type VehicleOffer,
 } from '../types/fleet';
 import {
   acceptRideDirectly,
   acceptVehicleOffer,
   getMyVehicles,
+  ensureUserReferralCode,
   getOffersByPoster,
   getOffersByProvider,
   getPaymentRecordsForUser,
@@ -53,15 +55,18 @@ import {
   initNotificationAudioUnlock,
   playNotificationChime,
 } from '../lib/notificationSound';
-import { PostRideForm } from './PostRideForm';
+import { PostRideForm, type PostRidePrefill } from './PostRideForm';
+import { AICoPilotAssistant } from './AICoPilotAssistant';
 import { AvailableRidesView } from './AvailableRidesView';
 import { RideDetailsView } from './RideDetailsView';
 import { TripManagementView } from './TripManagementView';
 import { ActiveRideModal } from './ActiveRideModal';
+import { DriverRideDetailsModal } from './DriverRideDetailsModal';
 import { PostRidePaymentModal } from './PostRidePaymentModal';
 import { PaymentRecordsView } from './PaymentRecordsView';
 import { DriverFleetView } from './DriverFleetView';
 import { NotificationsView } from './NotificationsView';
+import { ReferAndEarnView } from './ReferAndEarnView';
 import { AdminDashboard } from './AdminDashboard';
 import {
   DispatchCelebrationOverlay,
@@ -81,6 +86,7 @@ export type NavSection =
   | 'post_ride'
   | 'my_rides'
   | 'profile'
+  | 'refer_earn'
   | 'notifications'
   | 'admin_console'
   | 'ride_details';
@@ -107,7 +113,27 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const isAdmin =
     currentUser.role === 'admin' && isAuthorizedAdminEmail(currentUser.email);
 
-  const [section, setSection] = useState<NavSection>(initialSection || 'overview');
+  const [section, setSection] = useState<NavSection>(() => {
+    if (isAdmin) return 'admin_console';
+    if (initialSection === 'admin_console' && !isAdmin) return 'overview';
+    return initialSection || 'overview';
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (section === 'admin_console' && !isAdmin) {
+      setSection('overview');
+      if (window.location.pathname.startsWith('/admin')) {
+        window.history.replaceState(null, '', '/');
+      }
+      return;
+    }
+    if (isAdmin && section === 'admin_console' && window.location.pathname !== '/admin') {
+      window.history.replaceState(null, '', '/admin');
+    } else if (isAdmin && section !== 'admin_console' && window.location.pathname === '/admin') {
+      window.history.replaceState(null, '', '/');
+    }
+  }, [section, isAdmin]);
   const [dashboardBoardTab, setDashboardBoardTab] = useState<'available' | 'active'>('available');
   const [myRidesTab, setMyRidesTab] = useState<MyRidesTab>('assigned_trips');
   const [profileTab, setProfileTab] = useState<ProfileTab>('account');
@@ -130,14 +156,17 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [focusOffersSection, setFocusOffersSection] = useState(false);
   const [initialActiveTripId, setInitialActiveTripId] = useState<string | null>(null);
   const [dashboardActiveTrip, setDashboardActiveTrip] = useState<TripRecord | null>(null);
+  const [driverDetailsTrip, setDriverDetailsTrip] = useState<TripRecord | null>(null);
+  const [startingTripId, setStartingTripId] = useState<string | null>(null);
   const [dashboardCompletedTrip, setDashboardCompletedTrip] = useState<TripRecord | null>(null);
+  const [postRidePrefill, setPostRidePrefill] = useState<PostRidePrefill | null>(null);
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [celebration, setCelebration] = useState<DispatchCelebrationData | null>(null);
   const availableSectionRef = useRef<HTMLDivElement | null>(null);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const notifsInitRef = useRef(false);
-  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const seenNotifSignaturesRef = useRef<Map<string, string>>(new Map());
   const autoClaimedOfferIdsRef = useRef<Set<string>>(new Set());
   const myPostedRidesRef = useRef<RideRequirement[]>([]);
   myPostedRidesRef.current = myPostedRides;
@@ -200,7 +229,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
   useEffect(() => {
     notifsInitRef.current = false;
-    seenNotifIdsRef.current.clear();
+    seenNotifSignaturesRef.current.clear();
     const cleanupAudioUnlock = initNotificationAudioUnlock();
     setRidesLoading(true);
     const unsubAvailable = subscribeAvailableRides((items) => {
@@ -246,6 +275,17 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         });
       }
     });
+    const getNotifTrackKey = (n: AppNotification): string =>
+      (n.category === 'ride_approved' || n.category === 'trip_status') && n.relatedRideId
+        ? `ride:${n.relatedRideId}`
+        : n.id || '';
+
+    const getNotifSignature = (n: AppNotification): string => {
+      const ts = n.createdAt as { seconds?: number; nanoseconds?: number } | undefined;
+      const sec = ts?.seconds ?? 0;
+      return `${n.title}|${n.message}|${sec}`;
+    };
+
     const unsubNotifs = subscribeNotifications(
       currentUser.uid,
       (rows) => {
@@ -253,32 +293,36 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         if (!notifsInitRef.current) {
           notifsInitRef.current = true;
           rows.forEach((n) => {
-            if (n.id) seenNotifIdsRef.current.add(n.id);
+            const key = getNotifTrackKey(n);
+            if (key) seenNotifSignaturesRef.current.set(key, getNotifSignature(n));
           });
           return;
         }
 
-        const newlyArrivedUnread = rows.filter(
-          (n) => n.id && !seenNotifIdsRef.current.has(n.id) && !n.read
-        );
+        const newlyArrivedUnread = rows.filter((n) => {
+          const key = getNotifTrackKey(n);
+          if (!key || n.read) return false;
+          return seenNotifSignaturesRef.current.get(key) !== getNotifSignature(n);
+        });
 
-        const newlyArrivedRideApproved = newlyArrivedUnread.find(
-          (n) => n.category === 'ride_approved'
+        const latestRideNotification = newlyArrivedUnread.find(
+          (n) => n.category === 'ride_approved' || n.category === 'trip_status'
         );
 
         rows.forEach((n) => {
-          if (n.id) seenNotifIdsRef.current.add(n.id);
+          const key = getNotifTrackKey(n);
+          if (key) seenNotifSignaturesRef.current.set(key, getNotifSignature(n));
         });
 
         if (newlyArrivedUnread.length > 0) {
           void playNotificationChime();
         }
 
-        if (newlyArrivedRideApproved) {
-          setToastMsg(newlyArrivedRideApproved.message);
+        if (latestRideNotification) {
+          setToastMsg(latestRideNotification.message);
           if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-            new Notification(newlyArrivedRideApproved.title, {
-              body: newlyArrivedRideApproved.message,
+            new Notification(latestRideNotification.title, {
+              body: latestRideNotification.message,
             });
           }
           void refreshRef.current();
@@ -299,6 +343,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
   useEffect(() => {
     void refreshSecondaryData();
+    void ensureUserReferralCode(currentUser).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser.uid]);
 
@@ -310,7 +355,12 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     return 0;
   };
 
-  const unreadNotifs = notifications.filter((n) => !n.read).length;
+  const coinsBalance = notifications
+    .filter((n) => n.category === 'coins_credit')
+    .reduce((sum, n) => sum + (parseCoinEntryFromNotif(n)?.amount || 0), 0);
+  const unreadNotifs = notifications.filter(
+    (n) => !n.read && n.category !== 'referral_bound'
+  ).length;
   const pendingReceivedOffers = [...receivedOffers]
     .filter((o) => o.status === 'Pending')
     .sort((a, b) => getCreatedMs(a.createdAt) - getCreatedMs(b.createdAt));
@@ -335,6 +385,13 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         t.providerUid === currentUser.uid &&
         ['Trip Started', 'Passengers Picked Up'].includes(t.status)
     ) || null;
+  const driverAssignedTrips = [...trips]
+    .filter(
+      (t) =>
+        t.providerUid === currentUser.uid &&
+        !['Trip Completed', 'Cancelled'].includes(t.status)
+    )
+    .sort((a, b) => getCreatedMs(b.createdAt) - getCreatedMs(a.createdAt));
   const acceptedOffersList = [
     ...myOffers.filter((o) => o.status === 'Accepted'),
     ...receivedOffers.filter((o) => o.status === 'Accepted'),
@@ -381,16 +438,30 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       vehicles: myVehicles,
     });
     await refreshSecondaryData();
-    setCelebration({
-      variant: 'driver_accepted',
-      rideCode: ride.rideCode,
-      title: 'Ride Approved & Assigned!',
-      subtitle: `${ride.mainPickupLocation} → ${ride.finalDropLocation} · ₹${ride.expectedPaymentAmount.toLocaleString()}`,
-      origin: ride.mainPickupLocation,
-      destination: ride.finalDropLocation,
-      meta: 'Confirmed directly — check My Rides → Active & Assigned Trips',
-    });
-    showToast('Ride approved and assigned to you!');
+    showToast('Ride accepted! Click Full Details or Start Ride on your dashboard.');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDashboardStartOrOpenTrip = async (trip: TripRecord) => {
+    const alreadyStarted = ['Trip Started', 'Passengers Picked Up'].includes(trip.status);
+    if (alreadyStarted) {
+      setDashboardActiveTrip(trip);
+      return;
+    }
+    setStartingTripId(trip.id);
+    try {
+      await updateTripProgress({
+        trip,
+        newStatus: 'Trip Started',
+        note: 'Driver clicked Start Ride',
+        actor: currentUser,
+      });
+      const updatedTrip: TripRecord = { ...trip, status: 'Trip Started' };
+      await refreshSecondaryData();
+      setDashboardActiveTrip(updatedTrip);
+    } finally {
+      setStartingTripId(null);
+    }
   };
 
   const handleStartOrOpenActiveTrip = async (rideId: string) => {
@@ -659,6 +730,24 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
             <button
               type="button"
+              onClick={() => {
+                setSection('refer_earn');
+                setMobileMenuOpen(false);
+                setProfileMenuOpen(false);
+              }}
+              aria-label="Reward Coins Balance"
+              className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-mono-num font-bold whitespace-nowrap shrink-0 ${
+                section === 'refer_earn'
+                  ? 'bg-amber-100 border-amber-300 text-amber-900'
+                  : 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
+              }`}
+            >
+              <span>🪙</span>
+              <span>{coinsBalance}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleOpenNotifications}
               aria-label="Notifications"
               className={`relative p-2.5 rounded-xl border whitespace-nowrap shrink-0 ${
@@ -771,6 +860,24 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                         type="button"
                         role="menuitem"
                         onClick={() => {
+                          setSection('refer_earn');
+                          setProfileMenuOpen(false);
+                        }}
+                        className="w-full px-3 py-2 text-left text-xs font-semibold text-amber-900 hover:bg-amber-50 rounded-xl flex items-center justify-between gap-2"
+                      >
+                        <span className="flex items-center gap-2">
+                          <span>🪙</span>
+                          <span>Refer &amp; Earn</span>
+                        </span>
+                        <span className="font-mono-num text-[11px] font-bold">
+                          {coinsBalance}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
                           setProfileMenuOpen(false);
                           void logOutUser();
                         }}
@@ -857,6 +964,17 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 className="w-full min-h-[44px] px-3.5 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-xl"
               >
                 My Rides &amp; Trips
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSection('refer_earn');
+                  setMobileMenuOpen(false);
+                }}
+                className="w-full min-h-[44px] px-3.5 py-2 text-left text-sm font-semibold text-amber-900 bg-amber-50 border border-amber-200/80 rounded-xl flex items-center justify-between"
+              >
+                <span>🪙 Refer &amp; Earn</span>
+                <span className="font-mono-num text-xs font-bold">{coinsBalance} Coins</span>
               </button>
               <button
                 type="button"
@@ -951,9 +1069,9 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
       {/* Main Content Viewport */}
       <main className="flex-1 w-full max-w-[1320px] mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-5 pb-20 sm:pb-8">
-        {/* Top Active Ride Banner Popup */}
+        {/* Top Active Ride Banner Popup (shown on secondary pages; Dashboard shows minimal cards below) */}
         <AnimatePresence>
-          {startedDriverTrip && !dashboardActiveTrip && (
+          {section !== 'overview' && startedDriverTrip && !dashboardActiveTrip && (
             <motion.div
               initial={{ opacity: 0, y: -10, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -994,8 +1112,53 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-              className="space-y-6"
+              className="space-y-4"
             >
+              {/* Minimal Accepted Ride Cards on Driver Dashboard */}
+              {driverAssignedTrips.length > 0 && (
+                <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {driverAssignedTrips.map((trip) => {
+                    const isStarted = ['Trip Started', 'Passengers Picked Up'].includes(
+                      trip.status
+                    );
+                    const isBusy = startingTripId === trip.id;
+                    return (
+                      <motion.div
+                        key={trip.id}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="surface-card rounded-xl p-3.5 space-y-3 border-sky-200/80"
+                      >
+                        <p className="font-display text-sm sm:text-[15px] font-bold text-[#0A192F] leading-snug truncate">
+                          {trip.routeSummary.replace(/\s*->\s*/g, ' → ')}
+                        </p>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDriverDetailsTrip(trip)}
+                            className="min-h-[36px] px-3 py-1.5 text-xs font-semibold text-[#0A192F] bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                          >
+                            Full Details
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleDashboardStartOrOpenTrip(trip)}
+                            className="min-h-[36px] inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 via-teal-600 to-[#0284C7] rounded-lg hover:brightness-110 shadow-xs disabled:opacity-60 whitespace-nowrap"
+                          >
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>
+                              {isBusy ? 'Starting...' : isStarted ? 'Active Ride' : 'Start Ride'}
+                            </span>
+                          </button>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+                </section>
+              )}
+
               {/* Executive Operations Hero */}
               <motion.section
                 initial={{ opacity: 0, y: 12 }}
@@ -1133,6 +1296,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               <PostRideForm
                 currentUser={currentUser}
                 openRidesCount={availableRides.length}
+                prefill={postRidePrefill}
+                onPrefillConsumed={() => setPostRidePrefill(null)}
                 onViewAvailableRides={() => setSection('overview')}
                 onSuccess={async (created) => {
                   showToast('Ride published! It is now visible in Available Rides.');
@@ -1141,10 +1306,12 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                     rideCode: created.rideCode,
                     title: 'Ride Posted Live!',
                     subtitle:
-                      'Your passenger requirement is now visible to verified drivers & fleet partners.',
+                      'Your employee requirement is now visible to verified drivers & fleet partners.',
                     origin: created.mainPickupLocation,
                     destination: created.finalDropLocation,
-                    meta: `${created.passengerCount} pax · ₹${created.expectedPaymentAmount.toLocaleString()}`,
+                    meta: `${created.passengerCount} ${
+                      created.passengerCount === 1 ? 'Employee' : 'Employees'
+                    } · ₹${created.expectedPaymentAmount.toLocaleString()}`,
                   });
                   setSection('overview');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1167,9 +1334,6 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
                   <h1 className="text-2xl font-bold text-[#0F172A]">My Rides &amp; Trips</h1>
-                  <p className="text-sm text-slate-600 mt-0.5">
-                    Track your posted requirements, submitted vehicle offers, and active trips.
-                  </p>
                 </div>
                 <motion.button
                   whileHover={{ y: -1 }}
@@ -1589,6 +1753,22 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             </motion.div>
           )}
 
+          {section === 'refer_earn' && (
+            <motion.div
+              key="refer_earn"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2 }}
+            >
+              <ReferAndEarnView
+                currentUser={currentUser}
+                notifications={notifications}
+                coinsBalance={coinsBalance}
+              />
+            </motion.div>
+          )}
+
           {section === 'notifications' && (
             <motion.div
               key="notifications"
@@ -1599,6 +1779,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             >
               <NotificationsView
                 notifications={notifications}
+                trips={trips}
                 onOpenRideId={openRideById}
               />
             </motion.div>
@@ -1676,19 +1857,37 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         </div>
       </footer>
 
-      {/* Mobile Floating Post a Ride Button */}
-      {section !== 'post_ride' && (
-        <motion.button
-          whileHover={{ scale: 1.03 }}
-          whileTap={{ scale: 0.96 }}
-          type="button"
-          onClick={() => setSection('post_ride')}
-          className="sm:hidden fixed bottom-5 right-5 z-40 min-h-[48px] inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#0284C7] rounded-full shadow-lg shadow-sky-950/25"
-        >
-          <Plus className="w-4 h-4" />
-          Post a Ride
-        </motion.button>
-      )}
+      {/* Floating AI Co-Pilot Assistant (English & Telugu Voice + Text) */}
+      <AICoPilotAssistant
+        currentUser={currentUser}
+        trips={trips}
+        payments={payments}
+        notifications={notifications}
+        coinsBalance={coinsBalance}
+        isAdmin={isAdmin}
+        aboveMobilePostButton={false}
+        onNavigateActiveRides={() => {
+          setMyRidesTab('assigned_trips');
+          setSection('my_rides');
+        }}
+        onNavigatePendingPayments={() => {
+          setProfileTab('payments');
+          setSection('profile');
+        }}
+        onNavigateReferAndEarn={() => {
+          setSection('refer_earn');
+        }}
+        onPrefillPostRide={(prefill) => {
+          setPostRidePrefill(prefill);
+          setSection('post_ride');
+        }}
+      />
+
+      {/* Driver Full Ride Details Modal */}
+      <DriverRideDetailsModal
+        trip={driverDetailsTrip}
+        onClose={() => setDriverDetailsTrip(null)}
+      />
 
       {/* Active Ride Details Modal opened from Dashboard Popup or Start Ride */}
       <ActiveRideModal

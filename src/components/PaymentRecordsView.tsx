@@ -66,39 +66,28 @@ export const PaymentRecordsView: React.FC<PaymentRecordsViewProps> = ({
     .reduce((acc, p) => acc + p.agreedAmount, 0);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <div>
-        <h1 className="text-2xl font-bold text-[#0F172A]">Payment Records &amp; Settlements</h1>
-        <p className="text-sm text-slate-600 mt-0.5">
-          Track agreed B2B settlement terms between requesting agencies and vehicle providers.
-        </p>
+        <h1 className="text-xl font-bold text-[#0F172A]">Payment Records &amp; Settlements</h1>
       </div>
 
-      {/* Honest Settlement Notice */}
-      <div className="bg-sky-50/75 border border-sky-200/80 rounded-2xl p-4 flex items-start gap-3 text-xs sm:text-sm text-slate-700">
-        <Info className="w-4 h-4 text-[#0284C7] mt-0.5 shrink-0" />
-        <span>
-          Settlements occur directly between agencies and vehicle providers via UPI, NEFT, or spot
-          payment. Updating a record status here logs the settlement confirmation and does not
-          execute an automated bank transfer.
-        </span>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3">
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.2 }}
-          className="surface-card rounded-2xl p-5 flex items-start justify-between"
+          className="col-span-2 sm:col-span-1 surface-card rounded-xl px-3 py-2 sm:p-3.5 flex items-center sm:items-start justify-between gap-2"
         >
-          <div>
-            <p className="text-xs font-medium text-slate-500">Total Agreements</p>
-            <p className="text-2xl font-bold font-mono-num text-[#0A192F] mt-1">
+          <div className="flex items-baseline gap-2 sm:block min-w-0">
+            <p className="text-[11px] sm:text-xs font-medium text-slate-500 leading-tight">
+              Agreements
+            </p>
+            <p className="text-base sm:text-xl font-bold font-mono-num text-[#0A192F] sm:mt-0.5">
               {payments.length}
             </p>
           </div>
-          <span className="w-9 h-9 rounded-xl bg-sky-50 text-[#0284C7] flex items-center justify-center">
-            <Receipt className="w-4 h-4" />
+          <span className="w-7 h-7 rounded-lg bg-sky-50 text-[#0284C7] flex items-center justify-center shrink-0">
+            <Receipt className="w-3.5 h-3.5" />
           </span>
         </motion.div>
 
@@ -106,16 +95,18 @@ export const PaymentRecordsView: React.FC<PaymentRecordsViewProps> = ({
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.2, delay: 0.05 }}
-          className="surface-card rounded-2xl p-5 flex items-start justify-between"
+          className="surface-card rounded-xl p-2.5 sm:p-3.5 flex items-start justify-between gap-1.5"
         >
-          <div>
-            <p className="text-xs font-medium text-amber-800">Pending / Partial Volume</p>
-            <p className="text-2xl font-bold font-mono-num text-amber-700 mt-1">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-medium text-amber-800 leading-tight">
+              Pending
+            </p>
+            <p className="text-base sm:text-xl font-bold font-mono-num text-amber-700 mt-0.5 whitespace-nowrap">
               ₹{totalPending.toLocaleString()}
             </p>
           </div>
-          <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center">
-            <Clock className="w-4 h-4" />
+          <span className="w-7 h-7 rounded-lg bg-amber-50 text-amber-700 hidden sm:flex items-center justify-center shrink-0">
+            <Clock className="w-3.5 h-3.5" />
           </span>
         </motion.div>
 
@@ -123,59 +114,61 @@ export const PaymentRecordsView: React.FC<PaymentRecordsViewProps> = ({
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.2, delay: 0.1 }}
-          className="surface-card rounded-2xl p-5 flex items-start justify-between"
+          className="surface-card rounded-xl p-2.5 sm:p-3.5 flex items-start justify-between gap-1.5"
         >
-          <div>
-            <p className="text-xs font-medium text-emerald-800">Confirmed Settled</p>
-            <p className="text-2xl font-bold font-mono-num text-emerald-700 mt-1">
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-medium text-emerald-800 leading-tight">
+              Settled
+            </p>
+            <p className="text-base sm:text-xl font-bold font-mono-num text-emerald-700 mt-0.5 whitespace-nowrap">
               ₹{totalSettled.toLocaleString()}
             </p>
           </div>
-          <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
-            <IndianRupee className="w-4 h-4" />
+          <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 hidden sm:flex items-center justify-center shrink-0">
+            <IndianRupee className="w-3.5 h-3.5" />
           </span>
         </motion.div>
       </div>
 
       {payments.length === 0 ? (
-        <div className="surface-card rounded-2xl p-12 text-center">
-          <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto mb-3">
-            <Receipt className="w-6 h-6" />
+        <div className="surface-card rounded-xl p-8 text-center">
+          <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto mb-2">
+            <Receipt className="w-5 h-5" />
           </div>
-          <h3 className="text-base font-bold text-[#0F172A] mb-1">No payment records yet</h3>
-          <p className="text-sm text-slate-500">
-            Payment agreements are created automatically when a vehicle offer is accepted.
+          <h3 className="text-sm font-bold text-[#0F172A] mb-0.5">No payment records yet</h3>
+          <p className="text-xs text-slate-500">
+            Created automatically when a ride is accepted.
           </p>
         </div>
       ) : (
-        <div className="surface-card rounded-2xl overflow-hidden">
+        <div className="surface-card rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
+            <table className="w-full text-left border-collapse text-xs sm:text-sm">
               <thead>
-                <tr className="bg-slate-50/90 border-b border-slate-200 text-xs text-slate-600">
-                  <th className="py-3.5 px-4 font-semibold">Requesting Agency</th>
-                  <th className="py-3.5 px-4 font-semibold">Vehicle Provider</th>
-                  <th className="py-3.5 px-4 font-semibold text-right">Agreed Amount</th>
-                  <th className="py-3.5 px-4 font-semibold">Method &amp; Due</th>
-                  <th className="py-3.5 px-4 font-semibold">Status</th>
-                  <th className="py-3.5 px-4 font-semibold text-right">Action</th>
+                <tr className="bg-slate-50/90 border-b border-slate-200 text-[11px] sm:text-xs text-slate-600">
+                  <th className="py-2.5 px-3 font-semibold">Requesting Agency</th>
+                  <th className="py-2.5 px-3 font-semibold">Vehicle Provider</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Agreed Amount</th>
+                  <th className="py-2.5 px-3 font-semibold">Method &amp; Due</th>
+                  <th className="py-2.5 px-3 font-semibold">Status</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {payments.map((p) => (
                   <React.Fragment key={p.id}>
                     <tr className="hover:bg-sky-50/35 transition-colors">
-                      <td className="py-3.5 px-4 font-medium text-[#0F172A]">
+                      <td className="py-2 px-3 font-medium text-[#0F172A]">
                         {p.requestingAgency}
                       </td>
-                      <td className="py-3.5 px-4 text-[#0F172A]">{p.providingEntity}</td>
-                      <td className="py-3.5 px-4 font-mono-num font-bold text-right text-[#0A192F]">
+                      <td className="py-2 px-3 text-[#0F172A]">{p.providingEntity}</td>
+                      <td className="py-2 px-3 font-mono-num font-bold text-right text-[#0A192F]">
                         ₹{p.agreedAmount.toLocaleString()}
                       </td>
-                      <td className="py-3.5 px-4 text-xs text-slate-600">
+                      <td className="py-2 px-3 text-xs text-slate-600">
                         {formatPaymentTypeLabel(p.paymentType, p.notes)} · Due {p.dueDate || '—'}
                       </td>
-                      <td className="py-3.5 px-4">
+                      <td className="py-2 px-3">
                         <span
                           className={`text-xs font-semibold ${
                             p.status === 'Paid'
@@ -188,7 +181,7 @@ export const PaymentRecordsView: React.FC<PaymentRecordsViewProps> = ({
                           {p.status}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 text-right">
+                      <td className="py-2 px-3 text-right">
                         {currentUser.role === 'admin' ? (
                           <span className="text-xs text-slate-400">
                             {p.status === 'Paid' ? 'Settled' : 'Awaiting driver confirmation'}

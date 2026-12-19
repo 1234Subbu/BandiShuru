@@ -8,6 +8,7 @@ import {
   Phone,
 } from 'lucide-react';
 import {
+  extractEscortInfo,
   extractTripShiftTime,
   extractTripShiftType,
   formatPaymentTypeLabel,
@@ -158,6 +159,7 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
                 ride.specialInstructions,
                 ride.expectedArrivalTime
               );
+              const escortInfo = extractEscortInfo(ride.specialInstructions, ride.paymentNotes);
               return (
                 <motion.article
                   key={ride.id}
@@ -176,9 +178,16 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
                   <div className="p-3 space-y-1.5">
                     {/* 1. Travel Date & Login/Logout Time */}
                     <div className="pb-1.5 border-b border-slate-100 space-y-1">
-                      <div className="flex items-center gap-1.5 text-sm font-bold font-mono-num text-[#0A192F]">
-                        <Calendar className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
-                        <span>{formatReadableDate(ride.travelDate)}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-sm font-bold font-mono-num text-[#0A192F]">
+                          <Calendar className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                          <span>{formatReadableDate(ride.travelDate)}</span>
+                        </div>
+                        {escortInfo.escortRequired && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] text-[10px] font-bold shrink-0">
+                            👮 Escort
+                          </span>
+                        )}
                       </div>
 
                       {shiftType && (
@@ -226,9 +235,18 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
 
                     {/* 4. Payment in Bigger & Bold */}
                     <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2">
-                      <span className="font-black font-mono-num text-xl text-emerald-700 leading-none tracking-tight">
-                        ₹{ride.expectedPaymentAmount.toLocaleString()}
-                      </span>
+                      {escortInfo.escortRequired && escortInfo.escortAmount > 0 ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#DCFCE7] text-[#15803D] font-extrabold font-mono-num text-base sm:text-lg leading-none tracking-tight">
+                          <span>₹{ride.expectedPaymentAmount} + ₹{escortInfo.escortAmount}</span>
+                          <span className="text-sm leading-none" title="Escort Included" aria-label="Escort Included">
+                            👮
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="font-black font-mono-num text-xl text-emerald-700 leading-none tracking-tight">
+                          ₹{ride.expectedPaymentAmount.toLocaleString()}
+                        </span>
+                      )}
                       <span className="text-xs font-bold text-slate-800">
                         {formatPaymentTypeLabel(ride.paymentType, ride.paymentNotes)}
                       </span>

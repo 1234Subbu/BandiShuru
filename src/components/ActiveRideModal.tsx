@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  extractEscortInfo,
   extractTripShiftTime,
   extractTripShiftType,
   formatPaymentTypeLabel,
@@ -93,10 +94,13 @@ export const ActiveRideModal: React.FC<ActiveRideModalProps> = ({
   const pickedSet = useMemo(() => {
     const keys = new Set<string>();
     for (const entry of history) {
-      if (entry.status === 'Passenger Picked' && entry.note) {
+      if (
+        (entry.status === 'Employee Picked' || entry.status === 'Passenger Picked') &&
+        entry.note
+      ) {
         const paxTag = entry.note.match(/\[pax:(.+?)\]/);
         if (paxTag?.[1]) keys.add(paxTag[1]);
-        const seqMatch = entry.note.match(/Passenger #(\d+):/);
+        const seqMatch = entry.note.match(/(?:Employee|Passenger) #(\d+):/);
         if (seqMatch?.[1]) keys.add(`seq:${seqMatch[1]}`);
       }
     }
@@ -157,7 +161,7 @@ export const ActiveRideModal: React.FC<ActiveRideModalProps> = ({
       });
       await loadChecklist();
       await onRefresh();
-      onToast?.(`Passenger #${p.sequenceOrder} (${p.name}) marked as picked up.`);
+      onToast?.(`Employee #${p.sequenceOrder} (${p.name}) marked as picked up.`);
     } finally {
       setBusyAction(null);
     }
@@ -320,6 +324,20 @@ export const ActiveRideModal: React.FC<ActiveRideModalProps> = ({
                         ₹{rideDetails.expectedPaymentAmount.toLocaleString()} ·{' '}
                         {formatPaymentTypeLabel(rideDetails.paymentType, rideDetails.paymentNotes)}
                       </dd>
+                      {(() => {
+                        const escort = extractEscortInfo(
+                          rideDetails.specialInstructions,
+                          rideDetails.paymentNotes
+                        );
+                        if (!escort.escortRequired) return null;
+                        return (
+                          <dd className="mt-1">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#DCFCE7] text-[#15803D] text-[11px] font-bold">
+                              👮 Escort Included (+ ₹{escort.escortAmount})
+                            </span>
+                          </dd>
+                        );
+                      })()}
                     </div>
                   </dl>
                 </div>
@@ -382,11 +400,11 @@ export const ActiveRideModal: React.FC<ActiveRideModalProps> = ({
                 )}
               </div>
 
-              {/* 2. Individual Passenger Pickup Markers */}
+              {/* 2. Individual Employee Pickup Markers */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Passenger Pickups ({pickedCount}/{passengers.length})
+                    Employees List ({pickedCount}/{passengers.length})
                   </h4>
                 </div>
 
@@ -398,7 +416,7 @@ export const ActiveRideModal: React.FC<ActiveRideModalProps> = ({
                   </div>
                 ) : passengers.length === 0 ? (
                   <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 text-center">
-                    No passenger details found for this ride.
+                    No employee details found for this ride.
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -431,7 +449,9 @@ export const ActiveRideModal: React.FC<ActiveRideModalProps> = ({
                               <p className="text-xs text-slate-600 flex items-start gap-1 mt-0.5">
                                 <MapPin className="w-3.5 h-3.5 text-[#0284C7] shrink-0 mt-0.5" />
                                 <span className="break-words">
-                                  {p.pickupLocation}
+                                  {extractTripShiftType(rideDetails?.specialInstructions) === 'Logout'
+                                    ? `Drop: ${p.dropLocation}`
+                                    : p.pickupLocation}
                                   {p.pickupLandmark ? ` (${p.pickupLandmark})` : ''}
                                 </span>
                               </p>

@@ -72,6 +72,11 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   const [supImgFailed, setSupImgFailed] = useState(false);
   const [drvImgFailed, setDrvImgFailed] = useState(false);
 
+  const [referralCode, setReferralCode] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('ref')?.toUpperCase() || '';
+  });
+
   const [supForm, setSupForm] = useState({
     fullName: firebaseUser?.displayName || '',
     mobile: '',
@@ -114,7 +119,20 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
     try {
       await signInWithGooglePopup();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Google sign-in failed.');
+      const code = (err as { code?: string })?.code || '';
+      const raw = err instanceof Error ? err.message : '';
+      if (code === 'auth/unauthorized-domain' || raw.includes('unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setErrorMsg(
+          `Google Sign-In is blocked for "${host}". Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains, or sign in with Email & Password below.`
+        );
+      } else if (code === 'auth/popup-closed-by-user') {
+        setErrorMsg('Google sign-in popup was closed before completing.');
+      } else if (code === 'auth/popup-blocked') {
+        setErrorMsg('Your browser blocked the Google sign-in popup. Please allow popups and try again.');
+      } else {
+        setErrorMsg(raw || 'Google sign-in failed.');
+      }
     } finally {
       setLoading(false);
     }
@@ -210,6 +228,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
         city: supForm.city,
         state: supForm.state,
         registrationNumber: supForm.registrationNumber,
+        referralCode: referralCode.trim() || undefined,
       });
       onProfileCreated(user);
     } catch (err) {
@@ -244,6 +263,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
         licenceNumber: drvForm.licenceNumber,
         experienceYears: Number(drvForm.experienceYears) || 0,
         licenceDocumentRef: drvForm.licenceDocumentRef,
+        referralCode: referralCode.trim() || undefined,
       });
       onProfileCreated(user);
     } catch (err) {
@@ -359,19 +379,19 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
               Select your workspace role to activate immediately and open the live dispatch board.
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-4 mb-5">
               <motion.button
                 whileHover={{ y: -2 }}
                 whileTap={{ scale: 0.99 }}
                 type="button"
                 onClick={() => setSelectedRole('supervisor')}
-                className={`group rounded-xl border text-left overflow-hidden transition-all ${
+                className={`group rounded-xl border text-left overflow-hidden transition-all flex flex-col ${
                   selectedRole === 'supervisor'
                     ? 'border-[#0284C7] bg-sky-50/50 ring-2 ring-[#0284C7]/20 shadow-sm'
                     : 'border-slate-200 hover:border-slate-300 bg-white'
                 }`}
               >
-                <div className="h-24 w-full relative overflow-hidden bg-slate-900">
+                <div className="h-20 sm:h-24 w-full relative overflow-hidden bg-slate-900">
                   {!supImgFailed ? (
                     <img
                       src={SUPERVISOR_IMG}
@@ -384,14 +404,16 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                     <div className="w-full h-full bg-gradient-to-br from-[#0A192F] to-[#0284C7]" />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-[#0A192F]/85 via-[#0A192F]/35 to-transparent" />
-                  <div className="absolute bottom-2.5 left-3.5 flex items-center gap-2 text-white">
-                    <Building2 className="w-4 h-4 text-sky-300" />
-                    <span className="text-xs font-semibold">Agency Workspace</span>
+                  <div className="absolute bottom-2 left-2.5 flex items-center gap-1.5 text-white">
+                    <Building2 className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                    <span className="text-[11px] sm:text-xs font-semibold truncate">Agency</span>
                   </div>
                 </div>
-                <div className="p-4">
-                  <p className="text-sm font-bold text-[#0F172A]">Travel Agency / Supervisor</p>
-                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                <div className="p-2.5 sm:p-4 flex-1">
+                  <p className="text-xs sm:text-sm font-bold text-[#0F172A] leading-snug">
+                    Travel Agency / Supervisor
+                  </p>
+                  <p className="text-[11px] sm:text-xs text-slate-500 mt-1 leading-snug hidden sm:block">
                     Post ride requirements, view available rides, and approve vehicle offers.
                   </p>
                 </div>
@@ -402,17 +424,17 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                 whileTap={{ scale: 0.99 }}
                 type="button"
                 onClick={() => setSelectedRole('driver')}
-                className={`group rounded-xl border text-left overflow-hidden transition-all ${
+                className={`group rounded-xl border text-left overflow-hidden transition-all flex flex-col ${
                   selectedRole === 'driver'
                     ? 'border-[#0284C7] bg-sky-50/50 ring-2 ring-[#0284C7]/20 shadow-sm'
                     : 'border-slate-200 hover:border-slate-300 bg-white'
                 }`}
               >
-                <div className="h-24 w-full relative overflow-hidden bg-slate-900">
+                <div className="h-20 sm:h-24 w-full relative overflow-hidden bg-slate-900">
                   {!drvImgFailed ? (
                     <img
                       src={DRIVER_IMG}
-                      alt="Executive passenger transport vehicle"
+                      alt="Executive employee transport vehicle"
                       referrerPolicy="no-referrer"
                       onError={() => setDrvImgFailed(true)}
                       className="w-full h-full object-cover opacity-85 group-hover:scale-105 transition-transform duration-300"
@@ -421,16 +443,16 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                     <div className="w-full h-full bg-gradient-to-br from-[#0A192F] to-[#0284C7]" />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-[#0A192F]/85 via-[#0A192F]/35 to-transparent" />
-                  <div className="absolute bottom-2.5 left-3.5 flex items-center gap-2 text-white">
-                    <CarFront className="w-4 h-4 text-sky-300" />
-                    <span className="text-xs font-semibold">Fleet Partner</span>
+                  <div className="absolute bottom-2 left-2.5 flex items-center gap-1.5 text-white">
+                    <CarFront className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                    <span className="text-[11px] sm:text-xs font-semibold truncate">Driver</span>
                   </div>
                 </div>
-                <div className="p-4">
-                  <p className="text-sm font-bold text-[#0F172A]">
+                <div className="p-2.5 sm:p-4 flex-1">
+                  <p className="text-xs sm:text-sm font-bold text-[#0F172A] leading-snug">
                     Independent Driver / Fleet Owner
                   </p>
-                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  <p className="text-[11px] sm:text-xs text-slate-500 mt-1 leading-snug hidden sm:block">
                     View available rides, submit vehicle offers, and complete trips.
                   </p>
                 </div>
@@ -556,6 +578,19 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                     </div>
                   </div>
 
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Referral Code (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={referralCode}
+                      onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                      placeholder="e.g., RAMESH482"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 text-sm font-mono-num uppercase input-field"
+                    />
+                  </div>
+
                   <motion.button
                     whileHover={{ y: -1 }}
                     whileTap={{ scale: 0.99 }}
@@ -669,6 +704,19 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                     </div>
                   </div>
 
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Referral Code (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={referralCode}
+                      onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                      placeholder="e.g., RAMESH482"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 text-sm font-mono-num uppercase input-field"
+                    />
+                  </div>
+
                   <motion.button
                     whileHover={{ y: -1 }}
                     whileTap={{ scale: 0.99 }}
@@ -737,7 +785,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
             Connect agencies and fleet drivers in real time.
           </h1>
           <p className="text-sm sm:text-base text-slate-200/90 leading-relaxed">
-            Publish passenger ride requirements, inspect live route demand, compare vehicle quotes,
+            Publish employee ride requirements, inspect live route demand, compare vehicle quotes,
             and assign drivers cleanly from one unified operations desk.
           </p>
 
@@ -748,7 +796,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
             </div>
             <div className="flex items-start gap-3">
               <span className="font-mono-num text-xs font-bold text-sky-300 mt-0.5">02.</span>
-              <p>Inspect live available rides and passenger pickup routes immediately.</p>
+              <p>Inspect live available rides and employee pickup routes immediately.</p>
             </div>
             <div className="flex items-start gap-3">
               <span className="font-mono-num text-xs font-bold text-sky-300 mt-0.5">03.</span>
@@ -758,7 +806,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
         </motion.div>
 
         <div className="relative z-10 text-xs text-slate-300/85 pt-5 border-t border-white/15 flex items-center justify-between gap-4">
-          <span>{brand.brandName} · B2B Vehicle Sharing &amp; Passenger Mobility</span>
+          <span>{brand.brandName} · B2B Vehicle Sharing &amp; Employee Mobility</span>
           <span className="font-mono-num text-sky-300/90">Real-Time Dispatch</span>
         </div>
       </aside>
@@ -1070,7 +1118,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                       authorized travel agency supervisors, fleet operators, and commercial drivers.
                     </p>
                     <p>
-                      Supervisors confirm they have passenger authorization before publishing contact
+                      Supervisors confirm they have employee authorization before publishing contact
                       and pickup records. Drivers and operators must hold valid commercial permits,
                       licences, and insurance for offered vehicles.
                     </p>
@@ -1082,12 +1130,12 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                 ) : (
                   <>
                     <p>
-                      {brand.brandName} protects passenger personal information using two-tier access
-                      controls. Individual passenger names and phone numbers are never displayed on
+                      {brand.brandName} protects employee personal information using two-tier access
+                      controls. Individual employee names and phone numbers are never displayed on
                       public or marketplace summary cards.
                     </p>
                     <p>
-                      Passenger contact details are accessible only to authenticated, verified
+                      Employee contact details are accessible only to authenticated, verified
                       platform partners opening a requirement for fulfillment, and all manifest views
                       are recorded in platform audit logs.
                     </p>

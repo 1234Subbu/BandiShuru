@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDown,
@@ -23,21 +23,51 @@ import {
 } from '../types/fleet';
 import { createRideRequirement, type NewPassengerInput } from '../services/fleetService';
 
+export interface PrefillEmployee {
+  name: string;
+  mobile: string;
+  location?: string;
+}
+
+export interface PostRidePrefill {
+  shiftType?: TripShiftType;
+  mainPickupLocation?: string;
+  finalDropLocation?: string;
+  reportingTime?: string;
+  shiftTime?: string;
+  vehicleType?: VehicleType;
+  passengerCount?: number;
+  escortRequired?: boolean;
+  escortAmount?: number;
+  expectedPaymentAmount?: number;
+  paymentType?: PaymentType;
+  travelDate?: string;
+  employees?: PrefillEmployee[];
+  nonce?: number;
+}
+
 interface PostRideFormProps {
   currentUser: AppUser;
   openRidesCount?: number;
+  prefill?: PostRidePrefill | null;
+  onPrefillConsumed?: () => void;
   onViewAvailableRides?: () => void;
   onSuccess: (created: RideRequirement) => void;
   onCancel: () => void;
 }
 
-const emptyPassenger = (): NewPassengerInput => ({
+interface FormPassengerRow extends NewPassengerInput {
+  locationTouched?: boolean;
+}
+
+const emptyPassenger = (defaultPickup = '', defaultDrop = ''): FormPassengerRow => ({
   name: '',
   mobile: '',
-  pickupLocation: '',
-  dropLocation: '',
+  pickupLocation: defaultPickup,
+  dropLocation: defaultDrop,
   pickupLandmark: '',
   instructions: '',
+  locationTouched: false,
 });
 
 const PAYMENT_OPTIONS: PaymentType[] = ['Spot payment', 'Later payment'];
@@ -51,9 +81,18 @@ function getTodayLocalDate(): string {
   return `${year}-${month}-${day}`;
 }
 
+function getCurrentLocalTime(): string {
+  const now = new Date();
+  const hours = String(now.getHours()).padStart(2, '0');
+  const minutes = String(now.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
 export const PostRideForm: React.FC<PostRideFormProps> = ({
   currentUser,
   openRidesCount,
+  prefill,
+  onPrefillConsumed,
   onViewAvailableRides,
   onSuccess,
   onCancel,
@@ -61,16 +100,18 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
   const [mainPickupLocation, setMainPickupLocation] = useState('');
   const [finalDropLocation, setFinalDropLocation] = useState('');
   const [travelDate, setTravelDate] = useState(getTodayLocalDate);
-  const [reportingTime, setReportingTime] = useState('06:00');
+  const [reportingTime, setReportingTime] = useState(getCurrentLocalTime);
   const [vehicleType, setVehicleType] = useState<VehicleType>('Sedan');
   const [shiftType, setShiftType] = useState<TripShiftType>('Login');
-  const [shiftTime, setShiftTime] = useState('');
+  const [shiftTime, setShiftTime] = useState(getCurrentLocalTime);
 
-  const [passengers, setPassengers] = useState<NewPassengerInput[]>([emptyPassenger()]);
+  const [passengers, setPassengers] = useState<FormPassengerRow[]>([emptyPassenger()]);
   const [passengerCountInput, setPassengerCountInput] = useState('1');
 
   const [paymentType, setPaymentType] = useState<PaymentType>('Spot payment');
   const [expectedPaymentAmount, setExpectedPaymentAmount] = useState('2500');
+  const [escortRequired, setEscortRequired] = useState(false);
+  const [escortAmount, setEscortAmount] = useState('');
   const [paymentNotes, setPaymentNotes] = useState('');
   const [paymentResponsibility, setPaymentResponsibility] = useState(
     currentUser.agencyName || currentUser.fullName
@@ -80,8 +121,77 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
   const [paymentAgreementConfirmed, setPaymentAgreementConfirmed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [aiPrefillBanner, setAiPrefillBanner] = useState(false);
   const reportingTimeRef = useRef<HTMLInputElement | null>(null);
   const shiftTimeRef = useRef<HTMLInputElement | null>(null);
+  const appliedPrefillNonceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!prefill) return;
+    if (typeof prefill.nonce === 'number' && appliedPrefillNonceRef.current === prefill.nonce) {
+      return;
+    }
+    if (typeof prefill.nonce === 'number') {
+      appliedPrefillNonceRef.current = prefill.nonce;
+    }
+    const nextShift: TripShiftType = prefill.shiftType || 'Login';
+    const nextPickup = prefill.mainPickupLocation ?? '';
+    const nextDrop = prefill.finalDropLocation ?? '';
+    if (prefill.shiftType) setShiftType(prefill.shiftType);
+    if (prefill.mainPickupLocation) setMainPickupLocation(prefill.mainPickupLocation);
+    if (prefill.finalDropLocation) setFinalDropLocation(prefill.finalDropLocation);
+    if (prefill.travelDate) setTravelDate(prefill.travelDate);
+    if (prefill.reportingTime) setReportingTime(prefill.reportingTime);
+    if (prefill.shiftTime) setShiftTime(prefill.shiftTime);
+    else if (prefill.reportingTime) setShiftTime(prefill.reportingTime);
+    if (prefill.vehicleType) setVehicleType(prefill.vehicleType);
+    if (prefill.paymentType) setPaymentType(prefill.paymentType);
+    if (typeof prefill.expectedPaymentAmount === 'number' && prefill.expectedPaymentAmount >= 0) {
+      setExpectedPaymentAmount(String(prefill.expectedPaymentAmount));
+    }
+    if (typeof prefill.escortRequired === 'boolean') {
+      setEscortRequired(prefill.escortRequired);
+      if (prefill.escortRequired && prefill.escortAmount && prefill.escortAmount > 0) {
+        setEscortAmount(String(prefill.escortAmount));
+      } else if (!prefill.escortRequired) {
+        setEscortAmount('');
+      }
+    }
+    const parsedEmployees = Array.isArray(prefill.employees) ? prefill.employees : [];
+    const nextCount =
+      parsedEmployees.length > 0
+        ? Math.min(200, Math.max(parsedEmployees.length, prefill.passengerCount || 0))
+        : typeof prefill.passengerCount === 'number' && prefill.passengerCount >= 1
+        ? Math.min(200, Math.round(prefill.passengerCount))
+        : 1;
+    setPassengerCountInput(String(nextCount));
+    setPassengers(
+      Array.from({ length: nextCount }, (_, idx) => {
+        const emp = parsedEmployees[idx];
+        if (!emp) {
+          return emptyPassenger(
+            nextShift === 'Login' ? nextPickup : '',
+            nextShift === 'Logout' ? nextDrop : ''
+          );
+        }
+        const explicitLoc = emp.location?.trim() || '';
+        const resolvedLoc =
+          explicitLoc || (nextShift === 'Logout' ? nextDrop : nextPickup);
+        return {
+          name: emp.name.trim(),
+          mobile: emp.mobile.trim(),
+          pickupLocation: nextShift === 'Login' ? resolvedLoc : '',
+          dropLocation: nextShift === 'Logout' ? resolvedLoc : '',
+          pickupLandmark: '',
+          instructions: '',
+          locationTouched: Boolean(explicitLoc),
+        };
+      })
+    );
+    setAiPrefillBanner(true);
+    setErrorMsg('');
+    onPrefillConsumed?.();
+  }, [prefill, onPrefillConsumed]);
 
   const openTimePicker = (input: HTMLInputElement | null) => {
     if (!input) return;
@@ -108,7 +218,12 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
       if (prev.length < clamped) {
         return [
           ...prev,
-          ...Array.from({ length: clamped - prev.length }, () => emptyPassenger()),
+          ...Array.from({ length: clamped - prev.length }, () =>
+            emptyPassenger(
+              shiftType === 'Login' ? mainPickupLocation : '',
+              shiftType === 'Logout' ? finalDropLocation : ''
+            )
+          ),
         ];
       }
       return prev.slice(0, clamped);
@@ -118,7 +233,13 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
   const addPassenger = () => {
     setPassengers((prev) => {
       if (prev.length >= 200) return prev;
-      const next = [...prev, emptyPassenger()];
+      const next = [
+        ...prev,
+        emptyPassenger(
+          shiftType === 'Login' ? mainPickupLocation : '',
+          shiftType === 'Logout' ? finalDropLocation : ''
+        ),
+      ];
       setPassengerCountInput(String(next.length));
       return next;
     });
@@ -147,8 +268,52 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
 
   const updatePassenger = (index: number, field: keyof NewPassengerInput, val: string) => {
     setPassengers((prev) =>
-      prev.map((item, idx) => (idx === index ? { ...item, [field]: val } : item))
+      prev.map((item, idx) =>
+        idx === index
+          ? {
+              ...item,
+              [field]: val,
+              ...(field === 'pickupLocation' || field === 'dropLocation'
+                ? { locationTouched: true }
+                : {}),
+            }
+          : item
+      )
     );
+  };
+
+  const handleShiftTypeChange = (nextType: TripShiftType) => {
+    setShiftType(nextType);
+    setPassengers((prev) =>
+      prev.map((item) => ({
+        ...item,
+        locationTouched: false,
+        pickupLocation: mainPickupLocation,
+        dropLocation: finalDropLocation,
+      }))
+    );
+  };
+
+  const handleMainPickupChange = (nextPickup: string) => {
+    setMainPickupLocation(nextPickup);
+    if (shiftType === 'Login') {
+      setPassengers((prev) =>
+        prev.map((item) =>
+          item.locationTouched ? item : { ...item, pickupLocation: nextPickup }
+        )
+      );
+    }
+  };
+
+  const handleFinalDropChange = (nextDrop: string) => {
+    setFinalDropLocation(nextDrop);
+    if (shiftType === 'Logout') {
+      setPassengers((prev) =>
+        prev.map((item) =>
+          item.locationTouched ? item : { ...item, dropLocation: nextDrop }
+        )
+      );
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -177,13 +342,19 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
       const p = passengers[i];
       if (!p.name.trim() || p.mobile.trim().length < 7) {
         setErrorMsg(
-          `Passenger ${i + 1} requires a valid name and mobile number (7+ digits).`
+          `Employee ${i + 1} requires a valid name and mobile number (7+ digits).`
         );
         return;
       }
-      if (p.pickupLocation.trim().length === 1) {
+      if (shiftType === 'Login' && p.pickupLocation.trim().length === 1) {
         setErrorMsg(
-          `Passenger ${i + 1} pickup location must be at least 2 characters or left blank.`
+          `Employee ${i + 1} pickup location must be at least 2 characters or left blank.`
+        );
+        return;
+      }
+      if (shiftType === 'Logout' && p.dropLocation.trim().length === 1) {
+        setErrorMsg(
+          `Employee ${i + 1} drop location must be at least 2 characters or left blank.`
         );
         return;
       }
@@ -191,7 +362,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
 
     const totalPax = Number(passengerCountInput);
     if (!Number.isFinite(totalPax) || totalPax < 1 || totalPax > 200) {
-      setErrorMsg('Please enter a valid total passenger count between 1 and 200.');
+      setErrorMsg('Please enter a valid total employee count between 1 and 200.');
       return;
     }
 
@@ -201,9 +372,15 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
       return;
     }
 
+    const parsedEscortAmount = escortRequired ? Number(escortAmount) : 0;
+    if (escortRequired && (Number.isNaN(parsedEscortAmount) || parsedEscortAmount <= 0)) {
+      setErrorMsg('Please enter a valid Escort Amount (₹) greater than 0.');
+      return;
+    }
+
     if (!consentConfirmed) {
       setErrorMsg(
-        'Please confirm authorization to share passenger coordination details with verified providers.'
+        'Please confirm authorization to share employee coordination details with verified providers.'
       );
       return;
     }
@@ -225,6 +402,11 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
               .slice(0, 400)
           : paymentNotes.trim();
 
+      const escortMeta =
+        escortRequired && parsedEscortAmount > 0
+          ? ` · Escort Required: true · Escort Amount: ${Math.round(parsedEscortAmount)}`
+          : '';
+
       const created = await createRideRequirement({
         poster: currentUser,
         startingCity: resolvedStartingCity,
@@ -236,17 +418,31 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
         passengerCount: Math.round(totalPax),
         vehiclesRequired: 1,
         vehicleType,
-        specialInstructions: `Shift Type: ${shiftType} · Shift Time: ${shiftTime}`,
+        specialInstructions: `Shift Type: ${shiftType} · Shift Time: ${shiftTime}${escortMeta}`,
         paymentType: resolvedPaymentType,
         expectedPaymentAmount: amount,
         paymentNotes: resolvedPaymentNotes,
         paymentResponsibility,
         consentConfirmed,
-        passengers: passengers.map((p) => ({
-          ...p,
-          pickupLocation: p.pickupLocation.trim() || mainPickupLocation.trim(),
-          dropLocation: finalDropLocation.trim(),
-        })),
+        passengers: passengers.map((p) =>
+          shiftType === 'Logout'
+            ? {
+                name: p.name,
+                mobile: p.mobile,
+                pickupLandmark: p.pickupLandmark,
+                instructions: p.instructions,
+                pickupLocation: mainPickupLocation.trim(),
+                dropLocation: p.dropLocation.trim() || finalDropLocation.trim(),
+              }
+            : {
+                name: p.name,
+                mobile: p.mobile,
+                pickupLandmark: p.pickupLandmark,
+                instructions: p.instructions,
+                pickupLocation: p.pickupLocation.trim() || mainPickupLocation.trim(),
+                dropLocation: finalDropLocation.trim(),
+              }
+        ),
       });
       onSuccess(created);
     } catch (err) {
@@ -286,6 +482,19 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
         </div>
       </div>
 
+      {aiPrefillBanner && (
+        <div className="px-3 py-2 text-xs font-semibold text-sky-900 bg-sky-50 border border-sky-200 rounded-xl flex items-center justify-between gap-2">
+          <span>✨ AI pre-filled ride details below — please review before publishing.</span>
+          <button
+            type="button"
+            onClick={() => setAiPrefillBanner(false)}
+            className="text-[#0284C7] hover:underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {errorMsg && (
         <div className="px-3 py-2 text-xs sm:text-sm text-red-800 bg-red-50 border border-red-200 rounded-xl">
           {errorMsg}
@@ -319,7 +528,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
                     <button
                       key={opt}
                       type="button"
-                      onClick={() => setShiftType(opt)}
+                      onClick={() => handleShiftTypeChange(opt)}
                       className={`relative z-10 min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg border text-center transition-colors ${
                         active
                           ? 'text-white border-[#0A192F]'
@@ -351,7 +560,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
                   type="text"
                   required
                   value={mainPickupLocation}
-                  onChange={(e) => setMainPickupLocation(e.target.value)}
+                  onChange={(e) => handleMainPickupChange(e.target.value)}
                   placeholder="e.g., Ameerpet Metro Hub"
                   className="w-full min-h-[36px] px-2.5 py-1.5 text-xs sm:text-sm input-field"
                 />
@@ -366,7 +575,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
                   type="text"
                   required
                   value={finalDropLocation}
-                  onChange={(e) => setFinalDropLocation(e.target.value)}
+                  onChange={(e) => handleFinalDropChange(e.target.value)}
                   placeholder="e.g., RGIA Airport Terminal"
                   className="w-full min-h-[36px] px-2.5 py-1.5 text-xs sm:text-sm input-field"
                 />
@@ -455,7 +664,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Passengers *
+                  Employees *
                 </label>
                 <input
                   type="number"
@@ -485,10 +694,56 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
                 />
               </div>
             </div>
+
+            {/* Escort Required Toggle + Conditional Amount */}
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-semibold text-[#0F172A]">👮 Escort Required</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={escortRequired}
+                  aria-label="Escort Required"
+                  onClick={() => {
+                    setEscortRequired((prev) => {
+                      const next = !prev;
+                      if (!next) setEscortAmount('');
+                      return next;
+                    });
+                  }}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7] ${
+                    escortRequired ? 'bg-emerald-600' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ${
+                      escortRequired ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {escortRequired && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Escort Amount (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={escortAmount}
+                    onChange={(e) => setEscortAmount(e.target.value)}
+                    placeholder="500"
+                    className="w-full sm:max-w-[220px] min-h-[36px] px-2.5 py-1.5 text-xs sm:text-sm font-mono-num input-field"
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </motion.section>
 
-        {/* 02. PASSENGER DETAILS */}
+        {/* 02. EMPLOYEE DETAILS */}
         <motion.section
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
@@ -501,7 +756,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
                 <Users className="w-3.5 h-3.5" />
               </span>
               <h2 className="text-sm font-bold text-[#0F172A]">
-                02. Passenger Details ({passengers.length})
+                02. Employee Details ({passengers.length})
               </h2>
             </div>
             <motion.button
@@ -511,8 +766,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
               onClick={addPassenger}
               className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-[#0A192F] rounded-lg hover:bg-[#132C52] shadow-xs whitespace-nowrap"
             >
-              <UserPlus className="w-3 h-3" />
-              Add Passenger
+              + Add Employee
             </motion.button>
           </div>
 
@@ -530,7 +784,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[#0A192F]">
-                      Passenger #{idx + 1}
+                      Employee #{idx + 1}
                     </span>
                     <div className="flex items-center gap-1">
                       <button
@@ -555,7 +809,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
                         <button
                           type="button"
                           onClick={() => removePassenger(idx)}
-                          title="Remove passenger"
+                          title="Remove employee"
                           className="p-1 text-red-600 bg-white border border-slate-200 rounded hover:bg-red-50"
                         >
                           <Trash2 className="w-3 h-3" />
@@ -567,7 +821,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
                   <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
                     <div>
                       <label className="block text-[11px] font-medium text-slate-700 mb-0.5">
-                        Name *
+                        Employee Name *
                       </label>
                       <input
                         type="text"
@@ -580,7 +834,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-slate-700 mb-0.5">
-                        Mobile *
+                        Employee Phone *
                       </label>
                       <input
                         type="tel"
@@ -593,13 +847,25 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-slate-700 mb-0.5">
-                        Pickup (Optional)
+                        {shiftType === 'Logout'
+                          ? 'Employee Drop Location'
+                          : 'Employee Pickup Location'}
                       </label>
                       <input
                         type="text"
-                        value={p.pickupLocation}
-                        onChange={(e) => updatePassenger(idx, 'pickupLocation', e.target.value)}
-                        placeholder="Defaults to Main Pickup"
+                        value={shiftType === 'Logout' ? p.dropLocation : p.pickupLocation}
+                        onChange={(e) =>
+                          updatePassenger(
+                            idx,
+                            shiftType === 'Logout' ? 'dropLocation' : 'pickupLocation',
+                            e.target.value
+                          )
+                        }
+                        placeholder={
+                          shiftType === 'Logout'
+                            ? finalDropLocation.trim() || 'Defaults to Main Drop'
+                            : mainPickupLocation.trim() || 'Defaults to Main Pickup'
+                        }
                         className="w-full min-h-[34px] px-2.5 py-1.5 text-xs sm:text-sm input-field"
                       />
                     </div>
@@ -750,16 +1016,31 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
                 </dd>
               </div>
               <div>
-                <dt className="text-[10px] font-medium text-slate-500">Passengers</dt>
+                <dt className="text-[10px] font-medium text-slate-500">Employees</dt>
                 <dd className="font-semibold font-mono-num text-[#0F172A] mt-0.5">
-                  {resolvedPassengerCount} Pax
+                  {resolvedPassengerCount}{' '}
+                  {resolvedPassengerCount === 1 ? 'Employee' : 'Employees'}
                 </dd>
               </div>
               <div>
                 <dt className="text-[10px] font-medium text-emerald-800">Payout</dt>
                 <dd className="font-bold font-mono-num text-emerald-700 mt-0.5">
-                  ₹{Number(expectedPaymentAmount || 0).toLocaleString()} ({paymentType})
+                  {escortRequired && Number(escortAmount) > 0 ? (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#DCFCE7] text-[#15803D] font-bold">
+                      ₹{Number(expectedPaymentAmount || 0)} + ₹{Math.round(Number(escortAmount))}
+                    </span>
+                  ) : (
+                    <>₹{Number(expectedPaymentAmount || 0).toLocaleString()}</>
+                  )}{' '}
+                  ({paymentType})
                 </dd>
+                {escortRequired && Number(escortAmount) > 0 && (
+                  <dd className="mt-1">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#DCFCE7] text-[#15803D] text-[11px] font-bold">
+                      👮 Escort Included (+ ₹{Math.round(Number(escortAmount))})
+                    </span>
+                  </dd>
+                )}
               </div>
             </dl>
 
@@ -773,7 +1054,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
               <span className="text-xs text-slate-700 leading-snug">
                 I confirm authorization on behalf of{' '}
                 <strong>{currentUser.agencyName || currentUser.fullName}</strong> to share
-                passenger coordination details with verified fleet partners.
+                employee coordination details with verified fleet partners.
               </span>
             </label>
 

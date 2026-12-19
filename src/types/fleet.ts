@@ -56,6 +56,34 @@ export function formatPaymentTypeLabel(paymentType: PaymentType, notes?: string)
   return paymentType;
 }
 
+/** Extracts Escort requirement and amount encoded in ride coordination/payment notes. */
+export function extractEscortInfo(
+  specialInstructions?: string,
+  paymentNotes?: string
+): { escortRequired: boolean; escortAmount: number } {
+  const combined = `${specialInstructions || ''} ${paymentNotes || ''}`;
+  const reqMatch = combined.match(/\bEscort Required:\s*(true|yes)\b/i);
+  const amtMatch = combined.match(/\bEscort Amount:\s*([0-9]+(?:\.[0-9]+)?)\b/i);
+  const escortAmount = amtMatch ? Number(amtMatch[1]) : 0;
+  const escortRequired = Boolean(reqMatch) && Number.isFinite(escortAmount) && escortAmount > 0;
+  return {
+    escortRequired,
+    escortAmount: escortRequired ? escortAmount : 0,
+  };
+}
+
+/** Formats internal TripStatus / milestone strings with corporate Employee terminology. */
+export function formatTripStatusLabel(status: string): string {
+  return status
+    .replace(/\bPassengers Picked Up\b/gi, 'Employees Picked Up')
+    .replace(/\bPassenger Picked\b/gi, 'Employee Picked')
+    .replace(/\bPassenger Dropped\b/gi, 'Employee Dropped')
+    .replace(/\bPassenger\b/g, 'Employee')
+    .replace(/\bpassenger\b/g, 'employee')
+    .replace(/\bPassengers\b/g, 'Employees')
+    .replace(/\bpassengers\b/g, 'employees');
+}
+
 /** Removes internal metadata tags from user-visible coordination/payment notes. */
 export function stripInternalMeta(text?: string): string {
   if (!text) return '';
@@ -63,6 +91,8 @@ export function stripInternalMeta(text?: string): string {
     .replace(/\bShift Type:\s*(Login|Logout)\b\s*·?\s*/gi, '')
     .replace(/\bShift Time:\s*[0-9]{1,2}:[0-9]{2}(?:\s*[AP]M)?\s*·?\s*/gi, '')
     .replace(/\bPayment Mode:\s*Later payment\b\s*·?\s*/gi, '')
+    .replace(/\bEscort Required:\s*(?:true|false|yes|no)\b\s*·?\s*/gi, '')
+    .replace(/\bEscort Amount:\s*[0-9]+(?:\.[0-9]+)?\s*·?\s*/gi, '')
     .replace(/^\s*·\s*|\s*·\s*$/g, '')
     .trim();
 }
@@ -336,6 +366,132 @@ export interface AppNotification {
   relatedRideId?: string;
   read: boolean;
   createdAt?: unknown;
+}
+
+export interface ReferralRecord {
+  id: string;
+  referrerUid: string;
+  referrerName?: string;
+  referredUid: string;
+  referredName: string;
+  referredRole: string;
+  referralCode: string;
+  completedRides: number;
+  credited: boolean;
+  status: 'Pending' | 'Completed • Coins Credited';
+  createdAt?: unknown;
+}
+
+export interface CoinHistoryEntry {
+  id: string;
+  recipientUid: string;
+  amount: number;
+  kind: 'referrer_bonus' | 'welcome_bonus';
+  title: string;
+  description: string;
+  relatedUserUid?: string;
+  createdAt?: unknown;
+}
+
+/** Generates a deterministic, unique-feeling referral code (e.g., RAMESH482). */
+export function generateReferralCode(user: { uid: string; fullName: string }): string {
+  const letters = (user.fullName || 'USER')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '')
+    .slice(0, 6) || 'USER';
+  let hash = 0;
+  for (let i = 0; i < user.uid.length; i++) {
+    hash = (hash * 31 + user.uid.charCodeAt(i)) % 900;
+  }
+  const num = 100 + Math.abs(hash);
+  return `${letters}${num}`;
+}
+
+export function encodeReferralMeta(data: {
+  code: string;
+  referrerUid: string;
+  referrerName: string;
+  referredUid: string;
+  referredName: string;
+  referredRole: string;
+  completedRides: number;
+  credited: boolean;
+}): string {
+  const safe = (v: string) => v.replace(/[|\]]/g, '').trim();
+  return `[ref:${safe(data.code)}|ru:${safe(data.referrerUid)}|rn:${safe(
+    data.referrerName
+  )}|du:${safe(data.referredUid)}|dn:${safe(data.referredName)}|dr:${safe(
+    data.referredRole
+  )}|c:${data.completedRides}|cr:${data.credited ? 1 : 0}]`;
+}
+
+export function parseReferralRecordFromNotif(n: AppNotification): ReferralRecord | null {
+  if (n.category !== 'referral_signup' && n.category !== 'referral_bound') return null;
+  const m = n.message.match(/\[ref:([^\]]+)\]/);
+  if (!m) return null;
+  const parts: Record<string, string> = {};
+  for (const pair of m[1].split('|')) {
+    const idx = pair.indexOf(':');
+    if (idx > 0) parts[pair.slice(0, idx)] = pair.slice(idx + 1);
+  }
+  if (!parts.ru || !parts.du) return null;
+  const completedRides = Math.max(0, Math.min(2, Number(parts.c) || 0));
+  const credited = parts.cr === '1';
+  return {
+    id: n.id || n.relatedRideId || parts.du,
+    referrerUid: parts.ru,
+    referrerName: parts.rn || 'Referrer',
+    referredUid: parts.du,
+    referredName: parts.dn || 'User',
+    referredRole: parts.dr || 'driver',
+    referralCode: parts.ref || m[1].split('|')[0] || '',
+    completedRides,
+    credited,
+    status: credited ? 'Completed • Coins Credited' : 'Pending',
+    createdAt: n.createdAt,
+  };
+}
+
+export function encodeCoinMeta(data: {
+  amount: number;
+  kind: 'referrer_bonus' | 'welcome_bonus';
+  relatedUserUid?: string;
+}): string {
+  return `[coin:${data.amount}|k:${data.kind}${
+    data.relatedUserUid ? `|u:${data.relatedUserUid.replace(/[|\]]/g, '')}` : ''
+  }]`;
+}
+
+export function parseCoinEntryFromNotif(n: AppNotification): CoinHistoryEntry | null {
+  if (n.category !== 'coins_credit') return null;
+  const m = n.message.match(/\[coin:([^\]]+)\]/);
+  if (!m) return null;
+  const segs = m[1].split('|');
+  const amount = Number(segs[0]) || 0;
+  let kind: 'referrer_bonus' | 'welcome_bonus' = 'referrer_bonus';
+  let relatedUserUid: string | undefined;
+  for (const s of segs.slice(1)) {
+    if (s.startsWith('k:') && s.slice(2) === 'welcome_bonus') kind = 'welcome_bonus';
+    if (s.startsWith('u:')) relatedUserUid = s.slice(2);
+  }
+  return {
+    id: n.id || `${n.recipientUid}_${Math.random()}`,
+    recipientUid: n.recipientUid,
+    amount,
+    kind,
+    title: n.title,
+    description: stripInternalNotifTags(n.message),
+    relatedUserUid,
+    createdAt: n.createdAt,
+  };
+}
+
+export function stripInternalNotifTags(message?: string): string {
+  if (!message) return '';
+  return message
+    .replace(/\s*\[ref:[^\]]+\]/g, '')
+    .replace(/\s*\[coin:[^\]]+\]/g, '')
+    .trim();
 }
 
 export interface ComplaintRecord {

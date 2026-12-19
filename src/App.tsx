@@ -65,6 +65,27 @@ export default function App() {
     return unsub;
   }, [loadUserProfile]);
 
+  const isAuthorizedDashboardUser =
+    firebaseUser &&
+    appUser &&
+    appUser.verificationStatus === 'verified';
+
+  const isAdminUser =
+    Boolean(isAuthorizedDashboardUser) &&
+    appUser?.role === 'admin' &&
+    isAuthorizedAdminEmail(appUser?.email);
+
+  useEffect(() => {
+    if (!authReady || loadingProfile) return;
+    if (typeof window === 'undefined') return;
+    const onAdminPath = window.location.pathname.startsWith('/admin');
+    if (isAdminUser && !onAdminPath) {
+      window.history.replaceState(null, '', '/admin');
+    } else if (!isAdminUser && onAdminPath) {
+      window.history.replaceState(null, '', '/');
+    }
+  }, [authReady, loadingProfile, isAdminUser]);
+
   if (!authReady || loadingProfile) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
@@ -83,11 +104,6 @@ export default function App() {
     );
   }
 
-  const isAuthorizedDashboardUser =
-    firebaseUser &&
-    appUser &&
-    appUser.verificationStatus === 'verified';
-
   return (
     <MotionConfig reducedMotion="user">
       <ErrorBoundary>
@@ -95,6 +111,7 @@ export default function App() {
           <DashboardShell
             brand={brand}
             currentUser={appUser}
+            initialSection={isAdminUser ? 'admin_console' : 'overview'}
             onBrandUpdated={(b) => {
               setBrand(b);
               document.title = `${b.brandName} — B2B Vehicle Sharing & Fleet Coordination`;

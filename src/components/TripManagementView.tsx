@@ -15,6 +15,7 @@ import {
 import {
   TRIP_STATUS_FLOW,
   formatPaymentTypeLabel,
+  formatTripStatusLabel,
   type AppUser,
   type PaymentRecord,
   type TripRecord,
@@ -188,10 +189,6 @@ export const TripManagementView: React.FC<TripManagementViewProps> = ({
       <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-[#0F172A]">{titleMap[filterTab]}</h1>
-          <p className="text-sm text-slate-600 mt-0.5">
-            Only authorized trip participants (posting supervisor or assigned provider) can update
-            operational milestones.
-          </p>
         </div>
         <span className="text-xs font-mono-num text-slate-500">
           {filtered.length} trip{filtered.length === 1 ? '' : 's'}
@@ -268,7 +265,7 @@ export const TripManagementView: React.FC<TripManagementViewProps> = ({
                             : 'text-[#0284C7]'
                         }`}
                       >
-                        {trip.status}
+                        {formatTripStatusLabel(trip.status)}
                       </span>
                       {!isTerminal && (
                         <button

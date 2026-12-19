@@ -200,21 +200,18 @@ export const DriverFleetView: React.FC<DriverFleetViewProps> = ({
 
   if (mode === 'profile') {
     return (
-      <div className="max-w-3xl space-y-6">
+      <div className="max-w-3xl space-y-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#0F172A]">
+          <h1 className="text-xl font-bold text-[#0F172A]">
             {currentUser.role === 'driver' ? 'My Driver Profile' : 'Supervisor & Agency Profile'}
           </h1>
-          <p className="text-sm text-slate-600 mt-0.5">
-            Maintain accurate contact details and credentials for ride coordination.
-          </p>
         </div>
 
         {banner && (
           <motion.div
             initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}
-            className="p-3.5 text-sm text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center gap-2"
+            className="p-2.5 text-xs sm:text-sm text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2"
           >
             <CheckCircle2 className="w-4 h-4" />
             <span>{banner}</span>
@@ -226,34 +223,36 @@ export const DriverFleetView: React.FC<DriverFleetViewProps> = ({
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.2 }}
           onSubmit={handleSaveProfile}
-          className="surface-card rounded-2xl overflow-hidden"
+          className="surface-card rounded-xl overflow-hidden"
         >
-          <div className="px-6 py-4 bg-gradient-to-r from-[#0A192F]/[0.035] via-sky-50/40 to-transparent border-b border-slate-100 flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0A192F] to-[#0284C7] text-white flex items-center justify-center shrink-0">
-              <UserCircle className="w-5 h-5" />
+          <div className="px-3.5 py-2.5 bg-gradient-to-r from-[#0A192F]/[0.035] via-sky-50/40 to-transparent border-b border-slate-100 flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#0A192F] to-[#0284C7] text-white flex items-center justify-center shrink-0">
+              <UserCircle className="w-4 h-4" />
             </span>
-            <div>
-              <p className="text-sm font-bold text-[#0F172A]">{currentUser.fullName}</p>
-              <p className="text-xs text-slate-500 capitalize">
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-[#0F172A] truncate">{currentUser.fullName}</p>
+              <p className="text-[11px] text-slate-500 capitalize truncate">
                 {currentUser.role} · {currentUser.email}
               </p>
             </div>
           </div>
 
-          <div className="p-6 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="p-3.5 space-y-2.5">
+            <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">Full Name</label>
+                <label className="block text-[11px] font-medium text-slate-700 mb-0.5">
+                  Full Name
+                </label>
                 <input
                   type="text"
                   required
                   value={profileForm.fullName}
                   onChange={(e) => setProfileForm({ ...profileForm, fullName: e.target.value })}
-                  className="w-full min-h-[42px] px-3.5 py-2 text-sm input-field"
+                  className="w-full min-h-[34px] px-2.5 py-1 text-xs sm:text-sm input-field"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label className="block text-[11px] font-medium text-slate-700 mb-0.5">
                   Mobile Number
                 </label>
                 <input
@@ -261,33 +260,33 @@ export const DriverFleetView: React.FC<DriverFleetViewProps> = ({
                   required
                   value={profileForm.mobile}
                   onChange={(e) => setProfileForm({ ...profileForm, mobile: e.target.value })}
-                  className="w-full min-h-[42px] px-3.5 py-2 text-sm input-field"
+                  className="w-full min-h-[34px] px-2.5 py-1 text-xs sm:text-sm input-field"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">Email</label>
+                <label className="block text-[11px] font-medium text-slate-700 mb-0.5">Email</label>
                 <input
                   type="email"
                   readOnly
                   value={currentUser.email}
-                  className="w-full min-h-[42px] px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-500"
+                  className="w-full min-h-[34px] px-2.5 py-1 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-500"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">City</label>
+                <label className="block text-[11px] font-medium text-slate-700 mb-0.5">City</label>
                 <input
                   type="text"
                   value={profileForm.city}
                   onChange={(e) => setProfileForm({ ...profileForm, city: e.target.value })}
-                  className="w-full min-h-[42px] px-3.5 py-2 text-sm input-field"
+                  className="w-full min-h-[34px] px-2.5 py-1 text-xs sm:text-sm input-field"
                 />
               </div>
             </div>
 
             {currentUser.role !== 'driver' ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label className="block text-[11px] font-medium text-slate-700 mb-0.5">
                     Agency Name
                   </label>
                   <input
@@ -296,23 +295,23 @@ export const DriverFleetView: React.FC<DriverFleetViewProps> = ({
                     onChange={(e) =>
                       setProfileForm({ ...profileForm, agencyName: e.target.value })
                     }
-                    className="w-full min-h-[42px] px-3.5 py-2 text-sm input-field"
+                    className="w-full min-h-[34px] px-2.5 py-1 text-xs sm:text-sm input-field"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">State</label>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-0.5">State</label>
                   <input
                     type="text"
                     value={profileForm.state}
                     onChange={(e) => setProfileForm({ ...profileForm, state: e.target.value })}
-                    className="w-full min-h-[42px] px-3.5 py-2 text-sm input-field"
+                    className="w-full min-h-[34px] px-2.5 py-1 text-xs sm:text-sm input-field"
                   />
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label className="block text-[11px] font-medium text-slate-700 mb-0.5">
                     Driving Licence # (Optional)
                   </label>
                   <input
@@ -322,11 +321,11 @@ export const DriverFleetView: React.FC<DriverFleetViewProps> = ({
                       setProfileForm({ ...profileForm, licenceNumber: e.target.value })
                     }
                     placeholder="Optional"
-                    className="w-full min-h-[42px] px-3.5 py-2 text-sm input-field"
+                    className="w-full min-h-[34px] px-2.5 py-1 text-xs sm:text-sm input-field"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label className="block text-[11px] font-medium text-slate-700 mb-0.5">
                     Experience (Years)
                   </label>
                   <input
@@ -336,11 +335,11 @@ export const DriverFleetView: React.FC<DriverFleetViewProps> = ({
                     onChange={(e) =>
                       setProfileForm({ ...profileForm, experienceYears: e.target.value })
                     }
-                    className="w-full min-h-[42px] px-3.5 py-2 text-sm font-mono-num input-field"
+                    className="w-full min-h-[34px] px-2.5 py-1 text-xs sm:text-sm font-mono-num input-field"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <div className="col-span-2 sm:col-span-1">
+                  <label className="block text-[11px] font-medium text-slate-700 mb-0.5">
                     Licence Doc Ref
                   </label>
                   <input
@@ -349,19 +348,19 @@ export const DriverFleetView: React.FC<DriverFleetViewProps> = ({
                     onChange={(e) =>
                       setProfileForm({ ...profileForm, licenceDocumentRef: e.target.value })
                     }
-                    className="w-full min-h-[42px] px-3.5 py-2 text-sm input-field"
+                    className="w-full min-h-[34px] px-2.5 py-1 text-xs sm:text-sm input-field"
                   />
                 </div>
               </div>
             )}
 
-            <div className="pt-2">
+            <div className="pt-1">
               <motion.button
                 whileHover={{ y: -1 }}
                 whileTap={{ scale: 0.985 }}
                 type="submit"
                 disabled={busy}
-                className="px-5 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#0284C7] rounded-xl hover:opacity-95 shadow-sm"
+                className="px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#0284C7] rounded-lg hover:opacity-95 shadow-sm"
               >
                 {busy ? 'Saving...' : 'Save Profile'}
               </motion.button>
