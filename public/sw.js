@@ -32,6 +32,9 @@ self.addEventListener('fetch', (event) => {
   // Skip serverless API routes
   if (url.pathname.startsWith('/api/')) return;
 
+  // Let the browser download MP4s without caching large responses in the app shell.
+  if (url.pathname.startsWith('/manuals/')) return;
+
   // Network-first for navigation requests so updates always load cleanly
   if (req.mode === 'navigate') {
     event.respondWith(

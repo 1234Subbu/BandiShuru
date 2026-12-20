@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { BrandConfig } from '../config/brand';
 import { BrandMark, BrandWordmark } from './BrandMark';
+import { UserManualVideos } from './UserManualVideos';
 import type { AppUser } from '../types/fleet';
 import {
   signInWithGooglePopup,
@@ -1077,6 +1078,9 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
             .
           </p>
         </motion.div>
+        <div className="mt-5 w-full max-w-md">
+          <UserManualVideos />
+        </div>
       </main>
 
       {/* Terms / Privacy Modal */}

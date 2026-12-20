@@ -100,8 +100,11 @@ export type PaymentStatus = 'Pending' | 'Partially Paid' | 'Paid' | 'Disputed';
 
 export type RideRequirementStatus =
   | 'open'
+  | 'Pending'
   | 'offers_received'
   | 'assigned'
+  | 'accepted'
+  | 'approved'
   | 'in_progress'
   | 'completed'
   | 'cancelled';
@@ -241,6 +244,10 @@ export interface RideRequirement {
   status: RideRequirementStatus;
   acceptedOfferId?: string;
   assignedProviderUid?: string;
+  driver_id?: string;
+  driverName?: string;
+  driverPhone?: string;
+  acceptedAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

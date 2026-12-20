@@ -728,7 +728,7 @@ export function subscribeAvailableRides(
 ): Unsubscribe {
   const q = query(
     collection(db, 'ride_requirements'),
-    where('status', 'in', ['open', 'offers_received']),
+    where('status', 'in', ['open', 'Pending', 'offers_received']),
     limit(100)
   );
   return onSnapshot(
@@ -736,6 +736,7 @@ export function subscribeAvailableRides(
     (snap) => {
       const items = snap.docs
         .map((d) => d.data() as RideRequirement)
+        .filter((r) => !r.assignedProviderUid && !r.acceptedOfferId)
         .sort((a, b) => {
           const ta = (a.createdAt as { seconds?: number })?.seconds ?? 0;
           const tb = (b.createdAt as { seconds?: number })?.seconds ?? 0;
@@ -1422,22 +1423,25 @@ export async function acceptRideDirectly(input: {
   const vehicleModel = (preferredVehicle?.model || `${vehicleType} Cab`).trim().slice(0, 100);
   const rawReg = (preferredVehicle?.registrationNumber || 'DIRECT-CAB').trim().toUpperCase();
   const registrationNumber = (rawReg.length >= 4 ? rawReg : `${rawReg}-CAB`).slice(0, 32);
-  const availableSeats = Math.min(
-    80,
-    Math.max(1, preferredVehicle?.seatingCapacity || ride.passengerCount || 4)
-  );
   const rawDriverName = (driver.fullName || driver.agencyName || 'Driver').trim();
   const driverName = (rawDriverName.length >= 2 ? rawDriverName : 'Driver').slice(0, 120);
   const rawContact = (driver.mobile || '0000000000').trim();
   const driverContact = (rawContact.length >= 7 ? rawContact : '0000000000').slice(0, 24);
   const rawProviderName = (driver.agencyName || driver.fullName || 'Driver').trim();
   const providerName = (rawProviderName.length >= 2 ? rawProviderName : 'Driver').slice(0, 160);
-  const accountType: 'Agency' | 'Independent Driver' =
-    driver.role === 'supervisor' ? 'Agency' : 'Independent Driver';
   const escortInfo = extractEscortInfo(ride.specialInstructions, ride.paymentNotes);
   const totalAgreedAmount = (Number(ride.expectedPaymentAmount) || 0) + escortInfo.escortAmount;
+  const safeAgencyName = (ride.agencyName && ride.agencyName.trim().length >= 2
+    ? ride.agencyName.trim()
+    : 'BandiShuru Agency'
+  ).slice(0, 160);
+  const safeRideCode = (ride.rideCode && ride.rideCode.trim().length >= 4
+    ? ride.rideCode.trim()
+    : `BS-${ride.id.slice(-4).toUpperCase()}`
+  ).slice(0, 32);
+  const safeRouteSummary = `${ride.mainPickupLocation} -> ${ride.finalDropLocation}`.slice(0, 240);
 
-  try {
+  const runAcceptTx = async (includeDriverMeta: boolean) => {
     await runTransaction(db, async (tx) => {
       const rideRef = doc(db, 'ride_requirements', ride.id);
       const rideSnap = await tx.get(rideRef);
@@ -1447,7 +1451,7 @@ export async function acceptRideDirectly(input: {
 
       const rideData = rideSnap.data() as RideRequirement;
       if (
-        !['open', 'offers_received'].includes(rideData.status) ||
+        !['open', 'Pending', 'offers_received'].includes(rideData.status) ||
         Boolean(rideData.acceptedOfferId) ||
         Boolean(rideData.assignedProviderUid)
       ) {
@@ -1455,12 +1459,19 @@ export async function acceptRideDirectly(input: {
       }
 
       // 1. Atomically lock & approve ride for this driver (immediately hides from Available Rides)
-      tx.update(rideRef, {
+      const rideUpdate: Record<string, unknown> = {
         status: 'assigned',
         acceptedOfferId: offerId,
         assignedProviderUid: driver.uid,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (includeDriverMeta) {
+        rideUpdate.driver_id = driver.uid;
+        rideUpdate.driverName = driverName;
+        rideUpdate.driverPhone = driverContact;
+        rideUpdate.acceptedAt = serverTimestamp();
+      }
+      tx.update(rideRef, rideUpdate);
 
       // 2. Create ride assignment
       tx.set(doc(db, 'ride_assignments', assignmentId), {
@@ -1482,11 +1493,11 @@ export async function acceptRideDirectly(input: {
         cleanObj({
           id: paymentId,
           rideId: ride.id,
-          rideCode: ride.rideCode,
+          rideCode: safeRideCode,
           tripId,
           posterUid: ride.posterUid,
           providerUid: driver.uid,
-          requestingAgency: ride.agencyName,
+          requestingAgency: safeAgencyName,
           providingEntity: providerName,
           agreedAmount: totalAgreedAmount,
           paymentType: ride.paymentType,
@@ -1499,19 +1510,18 @@ export async function acceptRideDirectly(input: {
       );
 
       // 4. Create confirmed trip document
-      const routeSummary = `${ride.mainPickupLocation} -> ${ride.finalDropLocation}`.slice(0, 240);
       tx.set(
         doc(db, 'trips', tripId),
         cleanObj({
           id: tripId,
           rideId: ride.id,
-          rideCode: ride.rideCode,
+          rideCode: safeRideCode,
           assignmentId,
           posterUid: ride.posterUid,
           providerUid: driver.uid,
-          agencyName: ride.agencyName,
+          agencyName: safeAgencyName,
           providerName,
-          routeSummary,
+          routeSummary: safeRouteSummary,
           travelDate: ride.travelDate,
           reportingTime: ride.reportingTime,
           vehicleRegistration: registrationNumber,
@@ -1523,8 +1533,57 @@ export async function acceptRideDirectly(input: {
         })
       );
     });
+  };
 
-    // 5. Record trip assignment milestones
+  try {
+    await runAcceptTx(true);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('accepted by another driver') ||
+        error.message.includes('already been approved') ||
+        error.message.includes('no longer exists'))
+    ) {
+      throw error;
+    }
+
+    const errCode = (error as { code?: string })?.code || '';
+    const errMsg = error instanceof Error ? error.message : String(error);
+    const isPermOrSchemaError =
+      errCode === 'permission-denied' ||
+      errMsg.toLowerCase().includes('missing or insufficient permissions');
+
+    if (isPermOrSchemaError) {
+      // Retry atomically with core live-rule-compatible fields in case updated firestore.rules
+      // adding driver_id/driverName/driverPhone/acceptedAt haven't been published yet.
+      try {
+        await runAcceptTx(false);
+      } catch (retryErr) {
+        if (
+          retryErr instanceof Error &&
+          (retryErr.message.includes('accepted by another driver') ||
+            retryErr.message.includes('already been approved') ||
+            retryErr.message.includes('no longer exists'))
+        ) {
+          throw retryErr;
+        }
+        const retryCode = (retryErr as { code?: string })?.code || '';
+        const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+        console.error('acceptRideDirectly failed:', { retryCode, retryMsg, rideId: ride.id, driverUid: driver.uid });
+        throw new Error(
+          `Ride accept failed (${retryCode || 'firestore-error'}): ${retryMsg}`
+        );
+      }
+    } else {
+      console.error('acceptRideDirectly failed:', { errCode, errMsg, rideId: ride.id, driverUid: driver.uid });
+      throw new Error(
+        `Ride accept failed (${errCode || 'firestore-error'}): ${errMsg}`
+      );
+    }
+  }
+
+  // Post-transaction side effects are non-fatal so a notification/history hiccup NEVER reverts a saved assignment
+  try {
     const histBatch = writeBatch(db);
     const milestones: Array<{ status: TripStatus; note: string }> = [
       { status: 'Vehicle Assigned', note: `Assigned ${registrationNumber} (${vehicleModel})` },
@@ -1543,8 +1602,11 @@ export async function acceptRideDirectly(input: {
       });
     }
     await histBatch.commit();
+  } catch (err) {
+    console.warn('Could not write trip status_history after accept:', err);
+  }
 
-    // 6. Automatically create a single consolidated notification for the posting supervisor
+  try {
     await upsertRideNotification({
       recipientUid: ride.posterUid,
       title: `Ride Accepted · ${ride.mainPickupLocation} → ${ride.finalDropLocation}`.slice(0, 140),
@@ -1555,15 +1617,19 @@ export async function acceptRideDirectly(input: {
       category: 'ride_approved',
       relatedRideId: ride.id,
     });
+  } catch (err) {
+    console.warn('Could not notify supervisor after accept:', err);
+  }
 
-    void triggerBackgroundPush({
-      title: `Ride Accepted · ${ride.mainPickupLocation} → ${ride.finalDropLocation}`,
-      body: `Driver ${driverName} accepted your ride.`,
-      url: `/?ride=${encodeURIComponent(ride.id)}`,
-      tag: `ride-${ride.id}`,
-      recipientUids: [ride.posterUid],
-    });
+  void triggerBackgroundPush({
+    title: `Ride Accepted · ${ride.mainPickupLocation} → ${ride.finalDropLocation}`,
+    body: `Driver ${driverName} accepted your ride.`,
+    url: `/?ride=${encodeURIComponent(ride.id)}`,
+    tag: `ride-${ride.id}`,
+    recipientUids: [ride.posterUid],
+  });
 
+  try {
     await logActivity({
       actorUid: driver.uid,
       actorName: driverName,
@@ -1571,78 +1637,13 @@ export async function acceptRideDirectly(input: {
       action: 'RIDE_DIRECTLY_ACCEPTED',
       entityType: 'ride_assignment',
       entityId: assignmentId,
-      details: `${ride.rideCode} approved and assigned directly to ${driverName} (${registrationNumber})`,
+      details: `${safeRideCode} approved and assigned directly to ${driverName} (${registrationNumber})`,
     });
-
-    return { assignmentId, tripId, offerId };
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      (error.message.includes('already been approved') ||
-        error.message.includes('no longer exists'))
-    ) {
-      throw error;
-    }
-
-    const errCode = (error as { code?: string })?.code || '';
-    const errMsg = error instanceof Error ? error.message : String(error);
-    const isPermDenied =
-      errCode === 'permission-denied' ||
-      errMsg.toLowerCase().includes('missing or insufficient permissions');
-
-    // Fallback when live Firestore security rules haven't been redeployed yet for cross-user direct assignment:
-    // submit a direct-accept claim offer + notification so the supervisor's dashboard auto-finalizes it.
-    if (isPermDenied && driver.uid !== ride.posterUid) {
-      const claimPayload = cleanObj({
-        id: offerId,
-        rideId: ride.id,
-        rideCode: ride.rideCode,
-        posterUid: ride.posterUid,
-        providerUid: driver.uid,
-        providerName,
-        accountType,
-        vehicleId: preferredVehicle?.id,
-        vehicleType,
-        registrationNumber,
-        vehicleModel,
-        driverName,
-        driverContact,
-        availableSeats,
-        expectedAmount: Number(ride.expectedPaymentAmount) || 0,
-        availabilityConfirmed: true,
-        notes: 'DIRECT_SLIDE_ACCEPT',
-        status: 'Pending',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      await setDoc(doc(db, 'vehicle_offers', offerId), claimPayload);
-      if (ride.status === 'open') {
-        await updateDoc(doc(db, 'ride_requirements', ride.id), {
-          status: 'offers_received',
-          updatedAt: serverTimestamp(),
-        }).catch(() => undefined);
-      }
-
-      await upsertRideNotification({
-        recipientUid: ride.posterUid,
-        title: `Ride Accepted · ${ride.mainPickupLocation} → ${ride.finalDropLocation}`.slice(
-          0,
-          140
-        ),
-        message: `Driver ${driverName} accepted your ride from ${ride.mainPickupLocation} to ${ride.finalDropLocation}.`.slice(
-          0,
-          400
-        ),
-        category: 'ride_approved',
-        relatedRideId: ride.id,
-      });
-
-      return { assignmentId, tripId, offerId };
-    }
-
-    handleFirestoreError(error, OperationType.WRITE, `ride_requirements/${ride.id}`);
+  } catch (err) {
+    console.warn('Could not write activity log after accept:', err);
   }
+
+  return { assignmentId, tripId, offerId };
 }
 
 // ------------------------------------------------------------------

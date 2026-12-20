@@ -283,7 +283,7 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
                   {/* Slide to Accept Action / Posted Status */}
                   <div className="px-3 pb-3">
                     {!onlyMine &&
-                    ['open', 'offers_received'].includes(ride.status) &&
+                    ['open', 'Pending', 'offers_received'].includes(ride.status) &&
                     onAcceptRide ? (
                       <SlideToAcceptButton
                         label="Slide to Accept"

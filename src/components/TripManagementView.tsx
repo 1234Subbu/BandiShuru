@@ -257,15 +257,23 @@ export const TripManagementView: React.FC<TripManagementViewProps> = ({
 
                     <div className="flex flex-wrap items-center gap-2.5">
                       <span
-                        className={`text-xs font-semibold ${
+                        className={`text-xs font-bold px-2.5 py-1 rounded-full ${
                           trip.status === 'Trip Completed'
-                            ? 'text-emerald-700'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             : trip.status === 'Cancelled'
-                            ? 'text-red-700'
-                            : 'text-[#0284C7]'
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : ['Trip Confirmed', 'Driver Assigned', 'Vehicle Assigned'].includes(
+                                trip.status
+                              ) && trip.posterUid === currentUser.uid
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-sky-50 text-[#0284C7] border border-sky-200'
                         }`}
                       >
-                        {formatTripStatusLabel(trip.status)}
+                        {['Trip Confirmed', 'Driver Assigned', 'Vehicle Assigned'].includes(
+                          trip.status
+                        ) && trip.posterUid === currentUser.uid
+                          ? `Accepted by ${trip.driverName || 'Driver'}`
+                          : formatTripStatusLabel(trip.status)}
                       </span>
                       {!isTerminal && (
                         <button

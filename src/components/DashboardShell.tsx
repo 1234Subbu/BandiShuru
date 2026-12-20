@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { BrandMark, BrandWordmark } from './BrandMark';
+import { UserManualVideos } from './UserManualVideos';
 import type { BrandConfig } from '../config/brand';
 import {
   extractEscortInfo,
@@ -177,6 +178,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [selectedRide, setSelectedRide] = useState<RideRequirement | null>(null);
+  const [assignedRidesById, setAssignedRidesById] = useState<Record<string, RideRequirement>>({});
   const [focusOffersSection, setFocusOffersSection] = useState(false);
   const [initialActiveTripId, setInitialActiveTripId] = useState<string | null>(null);
   const [dashboardActiveTrip, setDashboardActiveTrip] = useState<TripRecord | null>(null);
@@ -633,7 +635,9 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const myPendingPostedRides = myPostedRides.filter(
     (r) =>
       r.posterUid === currentUser.uid &&
-      ['open', 'offers_received'].includes(r.status)
+      ['open', 'Pending', 'offers_received'].includes(r.status) &&
+      !r.assignedProviderUid &&
+      !r.acceptedOfferId
   );
   const startedDriverTrip =
     trips.find(
@@ -648,6 +652,40 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         !['Trip Completed', 'Cancelled'].includes(t.status)
     )
     .sort((a, b) => getCreatedMs(b.createdAt) - getCreatedMs(a.createdAt));
+  const hasActiveDriverRide =
+    currentUser.role === 'driver' && driverAssignedTrips.length > 0;
+
+  useEffect(() => {
+    if (driverAssignedTrips.length === 0) return;
+    const missingIds = Array.from(
+      new Set(
+        driverAssignedTrips
+          .map((t) => t.rideId)
+          .filter((rideId) => rideId && !assignedRidesById[rideId])
+      )
+    );
+    if (missingIds.length === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      missingIds.map((id) => getRideRequirementById(id).catch(() => null))
+    ).then((rows) => {
+      if (cancelled) return;
+      setAssignedRidesById((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        rows.forEach((r) => {
+          if (r && !next[r.id]) {
+            next[r.id] = r;
+            changed = true;
+          }
+        });
+        return changed ? next : prev;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [driverAssignedTrips, assignedRidesById]);
   const acceptedOffersList = [
     ...myOffers.filter((o) => o.status === 'Accepted'),
     ...receivedOffers.filter((o) => o.status === 'Accepted'),
@@ -767,6 +805,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     };
 
     // 1. Instant 0ms optimistic UI update: remove from Available Rides & show on Driver Dashboard immediately
+    setAssignedRidesById((prev) => ({ ...prev, [ride.id]: ride }));
     setAvailableRides((prev) => prev.filter((r) => r.id !== ride.id));
     setTrips((prev) => [
       optimisticTrip,
@@ -775,27 +814,41 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     showToast('✓ Ride Accepted! Tap Full Details or Start Ride on your dashboard.');
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    // 2. Run atomic Firestore transaction asynchronously in background (with clean rollback on conflict)
+    // 2. Run atomic Firestore transaction asynchronously in background (with clean rollback on failure)
     try {
-      await acceptRideDirectly({
+      const saved = await acceptRideDirectly({
         ride,
         driver: currentUser,
         vehicles: myVehicles,
       });
+      // Replace optimistic ID with real tripId immediately so Start Ride works right away
+      setTrips((prev) =>
+        prev.map((t) =>
+          t.id === optimisticTripId
+            ? { ...t, id: saved.tripId, assignmentId: saved.assignmentId }
+            : t
+        )
+      );
       void refreshSecondaryData();
     } catch (err) {
-      // Roll back optimistic UI immediately if another driver claimed it first or tx failed
+      // Roll back optimistic UI immediately if another driver claimed it first or Firestore rejected it
       setTrips((prev) => prev.filter((t) => t.id !== optimisticTripId));
       setAvailableRides((prev) =>
         prev.some((r) => r.id === ride.id) ? prev : [ride, ...prev]
       );
-      const conflictMsg = 'Sorry, this ride was just accepted by another driver.';
-      const errMsg =
-        err instanceof Error && err.message.includes('accepted by another driver')
-          ? conflictMsg
-          : err instanceof Error
-          ? err.message
-          : conflictMsg;
+      let rawErrMsg = 'Could not accept this ride. Please try again.';
+      if (err instanceof Error) {
+        try {
+          const parsed = JSON.parse(err.message) as { error?: string };
+          rawErrMsg = parsed.error || err.message;
+        } catch {
+          rawErrMsg = err.message;
+        }
+      }
+      console.error('handleDirectAcceptRide failed:', err);
+      const errMsg = rawErrMsg.includes('accepted by another driver')
+        ? 'Sorry, this ride was just accepted by another driver.'
+        : rawErrMsg;
       showToast(errMsg);
       throw new Error(errMsg);
     }
@@ -805,6 +858,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     const alreadyStarted = ['Trip Started', 'Passengers Picked Up'].includes(trip.status);
     if (alreadyStarted) {
       setDashboardActiveTrip(trip);
+      return;
+    }
+    if (trip.id.startsWith('opt_')) {
+      showToast('Syncing ride acceptance with server — tap Start Ride again in a moment.');
       return;
     }
     setStartingTripId(trip.id);
@@ -818,6 +875,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       const updatedTrip: TripRecord = { ...trip, status: 'Trip Started' };
       await refreshSecondaryData();
       setDashboardActiveTrip(updatedTrip);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Could not start ride. Please try again.';
+      showToast(msg);
     } finally {
       setStartingTripId(null);
     }
@@ -1642,48 +1703,101 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
               className="space-y-4"
             >
-              {/* Minimal Accepted Ride Cards on Driver Dashboard */}
+              {/* Active / Assigned Ride Cards on Driver Dashboard */}
               {driverAssignedTrips.length > 0 && (
-                <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {driverAssignedTrips.map((trip) => {
-                    const isStarted = ['Trip Started', 'Passengers Picked Up'].includes(
-                      trip.status
-                    );
-                    const isBusy = startingTripId === trip.id;
-                    return (
-                      <motion.div
-                        key={trip.id}
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="surface-card rounded-xl p-3.5 space-y-3 border-sky-200/80"
-                      >
-                        <p className="font-display text-sm sm:text-[15px] font-bold text-[#0A192F] leading-snug truncate">
-                          {trip.routeSummary.replace(/\s*->\s*/g, ' → ')}
-                        </p>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setDriverDetailsTrip(trip)}
-                            className="min-h-[36px] px-3 py-1.5 text-xs font-semibold text-[#0A192F] bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
-                          >
-                            Full Details
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleDashboardStartOrOpenTrip(trip)}
-                            className="min-h-[36px] inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 via-teal-600 to-[#0284C7] rounded-lg hover:brightness-110 shadow-xs disabled:opacity-60 whitespace-nowrap"
-                          >
-                            <Play className="w-3 h-3 fill-current" />
-                            <span>
-                              {isBusy ? 'Starting...' : isStarted ? 'Active Ride' : 'Start Ride'}
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm sm:text-base font-bold text-[#0F172A]">
+                      {startedDriverTrip ? 'Active Ride' : 'Assigned Ride'}
+                    </h2>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      {driverAssignedTrips.length} Active
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {driverAssignedTrips.map((trip) => {
+                      const isStarted = ['Trip Started', 'Passengers Picked Up'].includes(
+                        trip.status
+                      );
+                      const isBusy = startingTripId === trip.id;
+                      const linkedRide = assignedRidesById[trip.rideId];
+                      const escort = linkedRide
+                        ? extractEscortInfo(
+                            linkedRide.specialInstructions,
+                            linkedRide.paymentNotes
+                          )
+                        : { escortRequired: false, escortAmount: 0 };
+                      const paxCount = linkedRide?.passengerCount;
+                      return (
+                        <motion.div
+                          key={trip.id}
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          className="surface-card rounded-2xl p-4 space-y-3 border-emerald-200/90 bg-gradient-to-br from-white via-white to-emerald-50/35 shadow-sm"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-display text-sm sm:text-base font-bold text-[#0A192F] leading-snug">
+                              {trip.routeSummary.replace(/\s*->\s*/g, ' → ')}
+                            </p>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 ${
+                                isStarted
+                                  ? 'bg-sky-100 text-[#0284C7]'
+                                  : 'bg-emerald-100 text-emerald-800'
+                              }`}
+                            >
+                              {isStarted ? 'In Progress' : 'Accepted'}
                             </span>
-                          </button>
-                        </div>
-                      </motion.div>
-                    );
-                  })}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-[#0F172A] font-semibold">
+                              {typeof paxCount === 'number'
+                                ? `${paxCount} ${paxCount === 1 ? 'Employee' : 'Employees'}`
+                                : 'Assigned Trip'}
+                            </span>
+                            {linkedRide ? (
+                              escort.escortRequired && escort.escortAmount > 0 ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#DCFCE7] text-[#15803D] font-extrabold font-mono-num text-sm">
+                                  ₹{linkedRide.expectedPaymentAmount} + ₹{escort.escortAmount} 👮
+                                </span>
+                              ) : (
+                                <span className="font-black font-mono-num text-base text-emerald-700">
+                                  ₹{linkedRide.expectedPaymentAmount.toLocaleString()}
+                                </span>
+                              )
+                            ) : (
+                              <span className="text-[11px] font-mono-num text-slate-500">
+                                {trip.travelDate} · {trip.reportingTime}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setDriverDetailsTrip(trip)}
+                              className="min-h-[40px] px-3 py-2 text-xs font-semibold text-[#0A192F] bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap"
+                            >
+                              Full Details
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleDashboardStartOrOpenTrip(trip)}
+                              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 via-teal-600 to-[#0284C7] rounded-xl hover:brightness-110 shadow-xs disabled:opacity-60 whitespace-nowrap"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-current" />
+                              <span>
+                                {isBusy ? 'Starting...' : isStarted ? 'Active Ride' : 'Start Ride'}
+                              </span>
+                            </button>
+                          </div>
+                        </motion.div>
+                      );
+                    })}
+                  </div>
                 </section>
               )}
 
@@ -1747,7 +1861,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto shrink-0">
-                    {!isSupervisor && (
+                    {!isSupervisor && !hasActiveDriverRide && (
                       <motion.button
                         whileHover={{ y: -1 }}
                         whileTap={{ scale: 0.98 }}
@@ -1846,6 +1960,12 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                       />
                     )}
                   </div>
+                ) : hasActiveDriverRide ? (
+                  <div className="surface-card rounded-2xl p-4 text-center border-emerald-200 bg-emerald-50/40">
+                    <p className="text-xs sm:text-sm font-semibold text-emerald-900">
+                      Complete your current ride to see new available rides.
+                    </p>
+                  </div>
                 ) : currentUser.role === 'driver' && !isDriverOnline ? (
                   <div className="surface-card rounded-2xl p-6 text-center space-y-3 border-red-200 bg-red-50/40">
                     <p className="text-sm font-bold text-[#0F172A]">
@@ -1871,6 +1991,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   />
                 )}
               </div>
+
+              <UserManualVideos />
             </motion.div>
           )}
 

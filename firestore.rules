@@ -186,7 +186,7 @@ service cloud.firestore {
 
     function isValidRideRequirement(data) {
       return data.keys().hasAll(['id', 'rideCode', 'posterUid', 'agencyName', 'supervisorName', 'supervisorMobile', 'startingCity', 'destinationCity', 'mainPickupLocation', 'finalDropLocation', 'travelDate', 'reportingTime', 'passengerCount', 'vehiclesRequired', 'vehicleType', 'paymentType', 'expectedPaymentAmount', 'consentConfirmed', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'rideCode', 'posterUid', 'agencyId', 'agencyName', 'supervisorName', 'supervisorMobile', 'startingCity', 'destinationCity', 'mainPickupLocation', 'finalDropLocation', 'travelDate', 'reportingTime', 'expectedArrivalTime', 'passengerCount', 'vehiclesRequired', 'vehicleType', 'luggageRequirements', 'specialInstructions', 'paymentType', 'expectedPaymentAmount', 'paymentNotes', 'paymentResponsibility', 'consentConfirmed', 'status', 'acceptedOfferId', 'assignedProviderUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'rideCode', 'posterUid', 'agencyId', 'agencyName', 'supervisorName', 'supervisorMobile', 'startingCity', 'destinationCity', 'mainPickupLocation', 'finalDropLocation', 'travelDate', 'reportingTime', 'expectedArrivalTime', 'passengerCount', 'vehiclesRequired', 'vehicleType', 'luggageRequirements', 'specialInstructions', 'paymentType', 'expectedPaymentAmount', 'paymentNotes', 'paymentResponsibility', 'consentConfirmed', 'status', 'acceptedOfferId', 'assignedProviderUid', 'driver_id', 'driverName', 'driverPhone', 'acceptedAt', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidStr(data.rideCode, 4, 32)
         && isValidId(data.posterUid)
@@ -211,9 +211,13 @@ service cloud.firestore {
         && isValidOptStr(data, 'paymentNotes', 400)
         && isValidOptStr(data, 'paymentResponsibility', 160)
         && data.consentConfirmed == true
-        && data.status in ['open', 'offers_received', 'assigned', 'in_progress', 'completed', 'cancelled']
+        && data.status in ['open', 'Pending', 'offers_received', 'assigned', 'accepted', 'approved', 'in_progress', 'completed', 'cancelled']
         && isValidOptStr(data, 'acceptedOfferId', 128)
         && isValidOptStr(data, 'assignedProviderUid', 128)
+        && isValidOptStr(data, 'driver_id', 128)
+        && isValidOptStr(data, 'driverName', 120)
+        && isValidOptStr(data, 'driverPhone', 24)
+        && (!('acceptedAt' in data) || data.acceptedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -617,7 +621,7 @@ service cloud.firestore {
         (
           isDriver() &&
           (
-            existing().status in ['open', 'offers_received'] ||
+            existing().status in ['open', 'Pending', 'offers_received'] ||
             ('assignedProviderUid' in existing() && existing().assignedProviderUid == request.auth.uid)
           )
         )
@@ -627,7 +631,7 @@ service cloud.firestore {
         || (
           isDriver() &&
           (
-            existing().status in ['open', 'offers_received'] ||
+            existing().status in ['open', 'Pending', 'offers_received'] ||
             ('assignedProviderUid' in existing() && existing().assignedProviderUid == request.auth.uid)
           )
         );
@@ -637,7 +641,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isSupervisor()
-        && (isAdmin() || (incoming().posterUid == request.auth.uid && incoming().status == 'open'));
+        && (isAdmin() || (incoming().posterUid == request.auth.uid && incoming().status in ['open', 'Pending']));
       allow update: if isValidId(rideId)
         && isValidRideRequirement(incoming())
         && incoming().id == existing().id
@@ -647,37 +651,38 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
-            existing().status in ['open', 'offers_received', 'assigned', 'in_progress'] &&
+            existing().status in ['open', 'Pending', 'offers_received', 'assigned', 'accepted', 'approved', 'in_progress'] &&
             (
               (
                 isOwner(existing().posterUid) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedOfferId', 'assignedProviderUid', 'specialInstructions', 'updatedAt']) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedOfferId', 'assignedProviderUid', 'driver_id', 'driverName', 'driverPhone', 'acceptedAt', 'specialInstructions', 'updatedAt']) &&
                 (
-                  incoming().status != 'assigned' ||
-                  (existing().status in ['open', 'offers_received'] && !('acceptedOfferId' in existing()))
+                  !(incoming().status in ['assigned', 'accepted', 'approved']) ||
+                  (existing().status in ['open', 'Pending', 'offers_received'] && (!('acceptedOfferId' in existing()) || existing().acceptedOfferId == null || existing().acceptedOfferId == ''))
                 )
               ) ||
               (
                 isDriver() &&
-                existing().status == 'open' &&
+                existing().status in ['open', 'Pending'] &&
                 incoming().status == 'offers_received' &&
                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
               ) ||
               (
                 isDriver() &&
-                existing().status in ['open', 'offers_received'] &&
-                !('acceptedOfferId' in existing()) &&
-                !('assignedProviderUid' in existing()) &&
-                incoming().status == 'assigned' &&
+                existing().status in ['open', 'Pending', 'offers_received'] &&
+                (!('acceptedOfferId' in existing()) || existing().acceptedOfferId == null || existing().acceptedOfferId == '') &&
+                (!('assignedProviderUid' in existing()) || existing().assignedProviderUid == null || existing().assignedProviderUid == '') &&
+                incoming().status in ['assigned', 'accepted', 'approved'] &&
                 incoming().assignedProviderUid == request.auth.uid &&
                 isValidId(incoming().acceptedOfferId) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedOfferId', 'assignedProviderUid', 'updatedAt'])
+                (!('driver_id' in incoming()) || incoming().driver_id == request.auth.uid) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedOfferId', 'assignedProviderUid', 'driver_id', 'driverName', 'driverPhone', 'acceptedAt', 'updatedAt'])
               ) ||
               (
                 isDriver() &&
                 'assignedProviderUid' in existing() &&
                 isOwner(existing().assignedProviderUid) &&
-                existing().status in ['assigned', 'in_progress'] &&
+                existing().status in ['assigned', 'accepted', 'approved', 'in_progress'] &&
                 incoming().status in ['in_progress', 'completed'] &&
                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
               )

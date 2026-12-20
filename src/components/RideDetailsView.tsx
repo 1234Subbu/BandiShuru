@@ -66,8 +66,11 @@ interface RideDetailsViewProps {
 
 const STATUS_LABELS: Record<RideRequirement['status'], string> = {
   open: 'Open',
+  Pending: 'Open',
   offers_received: 'Offer Received',
   assigned: 'Driver Assigned',
+  accepted: 'Accepted',
+  approved: 'Approved',
   in_progress: 'In Progress',
   completed: 'Completed',
   cancelled: 'Cancelled',
