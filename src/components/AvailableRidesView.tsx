@@ -12,6 +12,7 @@ import {
   extractTripShiftTime,
   extractTripShiftType,
   formatPaymentTypeLabel,
+  isRideExpiredByTime,
   type RideRequirement,
 } from '../types/fleet';
 import { SlideToAcceptButton } from './SlideToAcceptButton';
@@ -90,7 +91,10 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
 
   const filteredRides = useMemo(() => {
-    const list = onlyMine ? rides.filter((r) => r.posterUid === currentUid) : rides;
+    const nowMs = Date.now();
+    const list = onlyMine
+      ? rides.filter((r) => r.posterUid === currentUid)
+      : rides.filter((r) => !isRideExpiredByTime(r, nowMs));
 
     return [...list].sort((a, b) => {
       const ta = (a.createdAt as { seconds?: number })?.seconds ?? 0;
@@ -162,6 +166,7 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
                 ride.expectedArrivalTime
               );
               const escortInfo = extractEscortInfo(ride.specialInstructions, ride.paymentNotes);
+              const isExpired = isRideExpiredByTime(ride);
               return (
                 <motion.article
                   key={ride.id}
@@ -175,7 +180,11 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
                     y: -2,
                     transition: { type: 'spring', stiffness: 380, damping: 28 },
                   }}
-                  className="group surface-card rounded-xl overflow-hidden flex flex-col justify-between hover:shadow-[0_14px_30px_-12px_rgba(2,132,199,0.22)] hover:border-sky-300/90 transition-[border-color,box-shadow] duration-200"
+                  className={`group surface-card rounded-xl overflow-hidden flex flex-col justify-between transition-[border-color,box-shadow] duration-200 ${
+                    isExpired
+                      ? 'border-red-300 bg-red-50/35 hover:border-red-400 hover:shadow-[0_14px_30px_-12px_rgba(220,38,38,0.18)]'
+                      : 'hover:shadow-[0_14px_30px_-12px_rgba(2,132,199,0.22)] hover:border-sky-300/90'
+                  }`}
                 >
                   <div className="p-3 space-y-1.5">
                     {/* 1. Travel Date & Login/Logout Time */}
@@ -185,11 +194,18 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
                           <Calendar className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
                           <span>{formatReadableDate(ride.travelDate)}</span>
                         </div>
-                        {escortInfo.escortRequired && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] text-[10px] font-bold shrink-0">
-                            👮 Escort
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1 shrink-0">
+                          {isExpired && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold">
+                              Expired
+                            </span>
+                          )}
+                          {escortInfo.escortRequired && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] text-[10px] font-bold">
+                              👮 Escort
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       {shiftType && (
@@ -314,8 +330,16 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
                       />
                     ) : (
                       <div className="space-y-1.5">
-                        <div className="w-full min-h-[34px] inline-flex items-center justify-center px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700">
-                          {ride.status === 'assigned'
+                        <div
+                          className={`w-full min-h-[34px] inline-flex items-center justify-center px-3 py-1.5 text-xs font-bold rounded-lg ${
+                            isExpired
+                              ? 'bg-red-100 text-red-700 border border-red-200'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {isExpired
+                            ? 'Expired — No driver accepted'
+                            : ride.status === 'assigned'
                             ? 'Approved & Assigned'
                             : ride.status === 'in_progress'
                             ? 'Trip In Progress'
@@ -327,15 +351,20 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
                         </div>
                         {onlyMine &&
                           onRepeatRide &&
-                          ['completed', 'cancelled', 'open', 'offers_received'].includes(
-                            ride.status
-                          ) && (
+                          (isExpired ||
+                            ['completed', 'cancelled', 'open', 'offers_received', 'expired'].includes(
+                              ride.status
+                            )) && (
                             <button
                               type="button"
                               onClick={() => onRepeatRide(ride.id)}
-                              className="w-full min-h-[34px] inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-bold rounded-lg bg-sky-50 text-[#0284C7] border border-sky-200 hover:bg-sky-100 transition-colors"
+                              className={`w-full min-h-[34px] inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors ${
+                                isExpired
+                                  ? 'bg-red-600 text-white border-red-700 hover:bg-red-700'
+                                  : 'bg-sky-50 text-[#0284C7] border-sky-200 hover:bg-sky-100'
+                              }`}
                             >
-                              🔄 Repeat Ride
+                              {isExpired ? '🔄 Re-Post Ride' : '🔄 Repeat Ride'}
                             </button>
                           )}
                       </div>

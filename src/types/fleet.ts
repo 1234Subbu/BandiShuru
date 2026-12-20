@@ -96,6 +96,108 @@ export function stripInternalMeta(text?: string): string {
     .replace(/^\s*·\s*|\s*·\s*$/g, '')
     .trim();
 }
+
+/** Parses a date (YYYY-MM-DD) and time (24h "HH:mm" or 12h "h:mm AM/PM") into a local timestamp. */
+export function parseTimeOnDateToMs(dateStr?: string, timeStr?: string | null): number | null {
+  if (!dateStr || !timeStr) return null;
+  const dm = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!dm) return null;
+  const year = Number(dm[1]);
+  const month = Number(dm[2]);
+  const day = Number(dm[3]);
+
+  const clean = timeStr.trim();
+  const tm12 = clean.match(/^(\d{1,2}):(\d{2})\s*([AP]M)$/i);
+  const tm24 = clean.match(/^(\d{1,2}):(\d{2})$/);
+  let hour = -1;
+  let minute = -1;
+  if (tm12) {
+    hour = Number(tm12[1]);
+    minute = Number(tm12[2]);
+    const isPm = tm12[3].toUpperCase() === 'PM';
+    if (hour === 12) hour = isPm ? 12 : 0;
+    else if (isPm) hour += 12;
+  } else if (tm24) {
+    hour = Number(tm24[1]);
+    minute = Number(tm24[2]);
+  } else {
+    return null;
+  }
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  const dt = new Date(year, month - 1, day, hour, minute, 0, 0);
+  return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+}
+
+export function formatCutoffTimeLabel(timeStr?: string | null): string {
+  if (!timeStr) return '';
+  const clean = timeStr.trim();
+  const tm24 = clean.match(/^(\d{1,2}):(\d{2})$/);
+  if (!tm24) return clean;
+  const h = Number(tm24[1]);
+  const m = tm24[2];
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const hour12 = h % 12 || 12;
+  return `${hour12}:${m} ${suffix}`;
+}
+
+export function isRideUnassignedOpen(ride: RideRequirement): boolean {
+  return (
+    ['open', 'Pending', 'offers_received'].includes(ride.status) &&
+    !ride.assignedProviderUid &&
+    !ride.acceptedOfferId
+  );
+}
+
+/**
+ * Returns the earliest scheduled cutoff timestamp between Shift/Login Time and Reporting Time
+ * on the ride's travelDate (in local / Asia/Kolkata time).
+ */
+export function getRideExpirationCutoff(ride: RideRequirement): {
+  cutoffMs: number | null;
+  earliestTimeLabel: string | null;
+  source: 'login' | 'reporting' | null;
+} {
+  const shiftTime = extractTripShiftTime(ride.specialInstructions, ride.expectedArrivalTime);
+  const loginMs = parseTimeOnDateToMs(ride.travelDate, shiftTime);
+  const reportingMs = parseTimeOnDateToMs(ride.travelDate, ride.reportingTime);
+
+  if (loginMs !== null && reportingMs !== null) {
+    if (loginMs <= reportingMs) {
+      return {
+        cutoffMs: loginMs,
+        earliestTimeLabel: formatCutoffTimeLabel(shiftTime),
+        source: 'login',
+      };
+    }
+    return {
+      cutoffMs: reportingMs,
+      earliestTimeLabel: formatCutoffTimeLabel(ride.reportingTime),
+      source: 'reporting',
+    };
+  }
+  if (loginMs !== null) {
+    return {
+      cutoffMs: loginMs,
+      earliestTimeLabel: formatCutoffTimeLabel(shiftTime),
+      source: 'login',
+    };
+  }
+  if (reportingMs !== null) {
+    return {
+      cutoffMs: reportingMs,
+      earliestTimeLabel: formatCutoffTimeLabel(ride.reportingTime),
+      source: 'reporting',
+    };
+  }
+  return { cutoffMs: null, earliestTimeLabel: null, source: null };
+}
+
+export function isRideExpiredByTime(ride: RideRequirement, nowMs = Date.now()): boolean {
+  if (ride.status === 'expired') return true;
+  if (!isRideUnassignedOpen(ride)) return false;
+  const { cutoffMs } = getRideExpirationCutoff(ride);
+  return cutoffMs !== null && nowMs >= cutoffMs;
+}
 export type PaymentStatus = 'Pending' | 'Partially Paid' | 'Paid' | 'Disputed';
 
 export type RideRequirementStatus =
@@ -107,7 +209,8 @@ export type RideRequirementStatus =
   | 'approved'
   | 'in_progress'
   | 'completed'
-  | 'cancelled';
+  | 'cancelled'
+  | 'expired';
 
 export type OfferStatus = 'Pending' | 'Accepted' | 'Rejected' | 'Withdrawn';
 
@@ -248,6 +351,8 @@ export interface RideRequirement {
   driverName?: string;
   driverPhone?: string;
   acceptedAt?: unknown;
+  expiredNotified?: boolean;
+  expiredAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -382,11 +487,23 @@ export interface ReferralRecord {
   referredUid: string;
   referredName: string;
   referredRole: string;
+  referredPhoneMasked?: string;
   referralCode: string;
   completedRides: number;
+  completedRidesCount?: number;
   credited: boolean;
+  rewardCredited?: boolean;
   status: 'Pending' | 'Completed • Coins Credited';
   createdAt?: unknown;
+}
+
+/** Masks a phone number for privacy while keeping the last 4 digits visible. */
+export function maskPhoneNumber(phone?: string): string {
+  if (!phone) return '••••••';
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 4) return '••••••';
+  const last4 = digits.slice(-4);
+  return `••••••${last4}`;
 }
 
 export interface CoinHistoryEntry {
@@ -421,6 +538,7 @@ export function encodeReferralMeta(data: {
   referredUid: string;
   referredName: string;
   referredRole: string;
+  referredPhoneMasked?: string;
   completedRides: number;
   credited: boolean;
 }): string {
@@ -429,7 +547,9 @@ export function encodeReferralMeta(data: {
     data.referrerName
   )}|du:${safe(data.referredUid)}|dn:${safe(data.referredName)}|dr:${safe(
     data.referredRole
-  )}|c:${data.completedRides}|cr:${data.credited ? 1 : 0}]`;
+  )}${data.referredPhoneMasked ? `|ph:${safe(data.referredPhoneMasked)}` : ''}|c:${
+    data.completedRides
+  }|cr:${data.credited ? 1 : 0}]`;
 }
 
 export function parseReferralRecordFromNotif(n: AppNotification): ReferralRecord | null {
@@ -451,9 +571,12 @@ export function parseReferralRecordFromNotif(n: AppNotification): ReferralRecord
     referredUid: parts.du,
     referredName: parts.dn || 'User',
     referredRole: parts.dr || 'driver',
+    referredPhoneMasked: parts.ph || undefined,
     referralCode: parts.ref || m[1].split('|')[0] || '',
     completedRides,
+    completedRidesCount: completedRides,
     credited,
+    rewardCredited: credited,
     status: credited ? 'Completed • Coins Credited' : 'Pending',
     createdAt: n.createdAt,
   };

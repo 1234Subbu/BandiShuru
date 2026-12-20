@@ -186,7 +186,7 @@ service cloud.firestore {
 
     function isValidRideRequirement(data) {
       return data.keys().hasAll(['id', 'rideCode', 'posterUid', 'agencyName', 'supervisorName', 'supervisorMobile', 'startingCity', 'destinationCity', 'mainPickupLocation', 'finalDropLocation', 'travelDate', 'reportingTime', 'passengerCount', 'vehiclesRequired', 'vehicleType', 'paymentType', 'expectedPaymentAmount', 'consentConfirmed', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'rideCode', 'posterUid', 'agencyId', 'agencyName', 'supervisorName', 'supervisorMobile', 'startingCity', 'destinationCity', 'mainPickupLocation', 'finalDropLocation', 'travelDate', 'reportingTime', 'expectedArrivalTime', 'passengerCount', 'vehiclesRequired', 'vehicleType', 'luggageRequirements', 'specialInstructions', 'paymentType', 'expectedPaymentAmount', 'paymentNotes', 'paymentResponsibility', 'consentConfirmed', 'status', 'acceptedOfferId', 'assignedProviderUid', 'driver_id', 'driverName', 'driverPhone', 'acceptedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'rideCode', 'posterUid', 'agencyId', 'agencyName', 'supervisorName', 'supervisorMobile', 'startingCity', 'destinationCity', 'mainPickupLocation', 'finalDropLocation', 'travelDate', 'reportingTime', 'expectedArrivalTime', 'passengerCount', 'vehiclesRequired', 'vehicleType', 'luggageRequirements', 'specialInstructions', 'paymentType', 'expectedPaymentAmount', 'paymentNotes', 'paymentResponsibility', 'consentConfirmed', 'status', 'acceptedOfferId', 'assignedProviderUid', 'driver_id', 'driverName', 'driverPhone', 'acceptedAt', 'expiredNotified', 'expiredAt', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidStr(data.rideCode, 4, 32)
         && isValidId(data.posterUid)
@@ -211,13 +211,15 @@ service cloud.firestore {
         && isValidOptStr(data, 'paymentNotes', 400)
         && isValidOptStr(data, 'paymentResponsibility', 160)
         && data.consentConfirmed == true
-        && data.status in ['open', 'Pending', 'offers_received', 'assigned', 'accepted', 'approved', 'in_progress', 'completed', 'cancelled']
+        && data.status in ['open', 'Pending', 'offers_received', 'assigned', 'accepted', 'approved', 'in_progress', 'completed', 'cancelled', 'expired']
         && isValidOptStr(data, 'acceptedOfferId', 128)
         && isValidOptStr(data, 'assignedProviderUid', 128)
         && isValidOptStr(data, 'driver_id', 128)
         && isValidOptStr(data, 'driverName', 120)
         && isValidOptStr(data, 'driverPhone', 24)
         && (!('acceptedAt' in data) || data.acceptedAt is timestamp)
+        && (!('expiredNotified' in data) || data.expiredNotified is bool)
+        && (!('expiredAt' in data) || data.expiredAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -360,6 +362,23 @@ service cloud.firestore {
         && isValidOptStr(data, 'relatedRideId', 128)
         && data.read is bool
         && data.createdAt is timestamp;
+    }
+
+    function isValidReferralRecord(data) {
+      return data.keys().hasAll(['referrerUid', 'referredUid', 'referredName', 'referredRole', 'referralCode', 'completedRidesCount', 'rewardCredited', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['referrerUid', 'referrerName', 'referredUid', 'referredName', 'referredRole', 'referredPhoneMasked', 'referralCode', 'completedRidesCount', 'rewardCredited', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.referrerUid)
+        && isValidOptStr(data, 'referrerName', 120)
+        && isValidId(data.referredUid)
+        && isValidStr(data.referredName, 1, 120)
+        && data.referredRole in ['driver', 'supervisor']
+        && isValidOptStr(data, 'referredPhoneMasked', 32)
+        && isValidStr(data.referralCode, 4, 32)
+        && data.completedRidesCount is number && data.completedRidesCount >= 0 && data.completedRidesCount <= 2
+        && data.rewardCredited is bool
+        && data.status in ['pending', 'in_progress', 'completed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidComplaint(data) {
@@ -655,11 +674,19 @@ service cloud.firestore {
             (
               (
                 isOwner(existing().posterUid) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedOfferId', 'assignedProviderUid', 'driver_id', 'driverName', 'driverPhone', 'acceptedAt', 'specialInstructions', 'updatedAt']) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedOfferId', 'assignedProviderUid', 'driver_id', 'driverName', 'driverPhone', 'acceptedAt', 'expiredNotified', 'expiredAt', 'specialInstructions', 'updatedAt']) &&
                 (
                   !(incoming().status in ['assigned', 'accepted', 'approved']) ||
                   (existing().status in ['open', 'Pending', 'offers_received'] && (!('acceptedOfferId' in existing()) || existing().acceptedOfferId == null || existing().acceptedOfferId == ''))
                 )
+              ) ||
+              (
+                isVerifiedMember() &&
+                existing().status in ['open', 'Pending', 'offers_received'] &&
+                (!('acceptedOfferId' in existing()) || existing().acceptedOfferId == null || existing().acceptedOfferId == '') &&
+                (!('assignedProviderUid' in existing()) || existing().assignedProviderUid == null || existing().assignedProviderUid == '') &&
+                incoming().status == 'expired' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'expiredNotified', 'expiredAt', 'updatedAt'])
               ) ||
               (
                 isDriver() &&
@@ -996,6 +1023,53 @@ service cloud.firestore {
           )
         );
       allow delete: if isAdmin() || (isValidId(notificationId) && isOwner(existing().recipientUid));
+    }
+
+    // Referrals (live 0/2 -> 1/2 -> 2/2 progress & monotonic anti-double-payout lock)
+    match /referrals/{referredUid} {
+      allow get: if isValidId(referredUid) && (isAdmin() || isVerifiedMember());
+      allow list: if isAdmin() || (
+        isAuthenticated() &&
+        (existing().referrerUid == request.auth.uid || existing().referredUid == request.auth.uid)
+      );
+      allow create: if isValidId(referredUid)
+        && isValidReferralRecord(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isAuthenticated() &&
+            referredUid == request.auth.uid &&
+            incoming().referredUid == request.auth.uid &&
+            incoming().referrerUid != request.auth.uid &&
+            incoming().completedRidesCount == 0 &&
+            incoming().rewardCredited == false &&
+            incoming().status == 'pending'
+          )
+        );
+      allow update: if isValidId(referredUid)
+        && isValidReferralRecord(incoming())
+        && incoming().referrerUid == existing().referrerUid
+        && incoming().referredUid == existing().referredUid
+        && incoming().referralCode == existing().referralCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isVerifiedMember() &&
+            existing().rewardCredited == false &&
+            incoming().completedRidesCount >= existing().completedRidesCount &&
+            incoming().completedRidesCount <= 2 &&
+            (
+              (incoming().completedRidesCount < 2 && incoming().rewardCredited == false && incoming().status in ['pending', 'in_progress']) ||
+              (incoming().completedRidesCount == 2 && incoming().rewardCredited == true && incoming().status == 'completed')
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['completedRidesCount', 'rewardCredited', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(referredUid);
     }
 
     // Complaints

@@ -1,14 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { Check, Copy, Gift, Share2, Sparkles, Users } from 'lucide-react';
+import { Check, Copy, Gift, Phone, Share2, Sparkles, Users } from 'lucide-react';
 import {
   generateReferralCode,
   type AppNotification,
   type AppUser,
   parseCoinEntryFromNotif,
   parseReferralRecordFromNotif,
+  type ReferralRecord,
 } from '../types/fleet';
-import { ensureUserReferralCode } from '../services/fleetService';
+import {
+  ensureUserReferralCode,
+  subscribeReferralsByReferrer,
+} from '../services/fleetService';
 import { formatFirestoreTime } from '../lib/firebase';
 
 interface ReferAndEarnViewProps {
@@ -27,6 +31,7 @@ export const ReferAndEarnView: React.FC<ReferAndEarnViewProps> = ({
   );
   const [copied, setCopied] = useState(false);
   const [redeemNotice, setRedeemNotice] = useState(false);
+  const [liveReferrals, setLiveReferrals] = useState<ReferralRecord[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -42,6 +47,13 @@ export const ReferAndEarnView: React.FC<ReferAndEarnViewProps> = ({
     };
   }, [currentUser]);
 
+  useEffect(() => {
+    const unsub = subscribeReferralsByReferrer(currentUser.uid, (rows) => {
+      setLiveReferrals(rows);
+    });
+    return unsub;
+  }, [currentUser.uid]);
+
   const inviteUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}/?ref=${encodeURIComponent(referralCode)}`
@@ -50,10 +62,17 @@ export const ReferAndEarnView: React.FC<ReferAndEarnViewProps> = ({
   const shareText = `Join me on BandiShuru using my referral code ${referralCode}! Complete 2 rides to unlock +50 Welcome Coins (and I earn +100 Coins too) 🪙\n${inviteUrl}`;
   const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
 
-  const referrals = notifications
-    .filter((n) => n.category === 'referral_signup')
-    .map(parseReferralRecordFromNotif)
-    .filter((r): r is NonNullable<typeof r> => Boolean(r));
+  // Merge canonical `referrals` docs with legacy `notifications` referral records (deduped by referredUid)
+  const referrals = useMemo(() => {
+    const legacy = notifications
+      .filter((n) => n.category === 'referral_signup')
+      .map(parseReferralRecordFromNotif)
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+    const map = new Map<string, ReferralRecord>();
+    legacy.forEach((r) => map.set(r.referredUid, r));
+    liveReferrals.forEach((r) => map.set(r.referredUid, r));
+    return Array.from(map.values());
+  }, [liveReferrals, notifications]);
 
   const coinHistory = notifications
     .filter((n) => n.category === 'coins_credit')
@@ -171,48 +190,96 @@ export const ReferAndEarnView: React.FC<ReferAndEarnViewProps> = ({
         )}
       </motion.section>
 
-      {/* Referred Users Progress */}
+      {/* Referred Persons & Live Ride Progress (0/2, 1/2, 2/2) */}
       <section className="surface-card rounded-2xl p-4 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-[#0F172A] flex items-center gap-1.5">
             <Users className="w-4 h-4 text-[#0284C7]" />
-            Referred Friends ({referrals.length})
+            Referred Persons ({referrals.length})
           </h2>
+          <span className="text-[11px] font-medium text-slate-500">
+            Live progress · 2 rides unlock coins
+          </span>
         </div>
 
         {referrals.length === 0 ? (
-          <p className="text-xs text-slate-500 py-3 text-center">
-            No referrals yet. Share your code on WhatsApp to start earning 🪙 Coins.
+          <p className="text-xs text-slate-500 py-4 text-center">
+            No referred persons yet. Share your code on WhatsApp to start earning 🪙 Coins.
           </p>
         ) : (
           <div className="divide-y divide-slate-100">
-            {referrals.map((r) => (
-              <div
-                key={r.id}
-                className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm"
-              >
-                <div className="min-w-0">
-                  <p className="font-bold text-[#0F172A] truncate">
-                    {r.referredName} —{' '}
-                    <span className="font-mono-num text-[#0284C7]">
-                      {r.completedRides}/2 Rides Completed
-                    </span>
-                  </p>
-                  <p className="text-[11px] text-slate-500 capitalize">
-                    {r.referredRole} · Code: {r.referralCode}
-                  </p>
-                </div>
-                <span
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
-                    r.credited
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-amber-100 text-amber-800'
-                  }`}
+            {referrals.map((r) => {
+              const count = Math.max(
+                0,
+                Math.min(2, Number(r.completedRidesCount ?? r.completedRides ?? 0))
+              );
+              const isCredited = Boolean(r.rewardCredited ?? r.credited) || count >= 2;
+              const isInProgress = !isCredited && count === 1;
+              const roleLabel =
+                r.referredRole === 'supervisor' ? 'Supervisor' : 'Driver';
+              const progressPct = isCredited ? 100 : isInProgress ? 50 : 0;
+
+              return (
+                <div
+                  key={r.referredUid || r.id}
+                  className="py-3 space-y-2 text-xs sm:text-sm"
                 >
-                  {r.status}
-                </span>
-              </div>
-            ))}
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="font-bold text-[#0F172A] truncate">
+                          {r.referredName}
+                        </p>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            roleLabel === 'Supervisor'
+                              ? 'bg-violet-100 text-violet-800'
+                              : 'bg-sky-100 text-[#0284C7]'
+                          }`}
+                        >
+                          {roleLabel}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 flex items-center gap-1 font-mono-num">
+                        <Phone className="w-3 h-3 shrink-0" />
+                        <span>{r.referredPhoneMasked || '••••••'}</span>
+                        <span>·</span>
+                        <span>Code: {r.referralCode}</span>
+                      </p>
+                    </div>
+
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 border ${
+                        isCredited
+                          ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                          : isInProgress
+                          ? 'bg-sky-100 text-[#0284C7] border-sky-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      {isCredited
+                        ? '2/2 Rides Completed • +100 Coins Earned'
+                        : isInProgress
+                        ? '1/2 Rides Completed · In Progress'
+                        : '0/2 Rides Completed · Pending'}
+                    </span>
+                  </div>
+
+                  <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        isCredited
+                          ? 'bg-emerald-500'
+                          : isInProgress
+                          ? 'bg-[#0284C7]'
+                          : 'bg-amber-400'
+                      }`}
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

@@ -22,6 +22,10 @@ import {
   encodeReferralMeta,
   extractEscortInfo,
   generateReferralCode,
+  getRideExpirationCutoff,
+  isRideExpiredByTime,
+  isRideUnassignedOpen,
+  maskPhoneNumber,
   parseCoinEntryFromNotif,
   parseReferralRecordFromNotif,
   type ActivityLogEntry,
@@ -171,6 +175,7 @@ export async function createNotification(input: {
 const CONSOLIDATED_RIDE_NOTIF_CATEGORIES = new Set([
   'ride_approved',
   'trip_status',
+  'ride_expired',
 ]);
 
 function getNotificationTimeMs(ts: unknown): number {
@@ -1000,6 +1005,73 @@ export async function reorderPickupStops(
   }
 }
 
+export async function expireUnassignedRide(ride: RideRequirement): Promise<boolean> {
+  if (!isRideUnassignedOpen(ride)) return false;
+  if (ride.expiredNotified) return false;
+
+  const { earliestTimeLabel, cutoffMs } = getRideExpirationCutoff(ride);
+  if (cutoffMs === null || Date.now() < cutoffMs) return false;
+
+  const timeLabel = earliestTimeLabel || ride.reportingTime || 'scheduled time';
+  const expiredMsg =
+    `⏰ Ride Expired: Neither Login nor Reporting time (${timeLabel}) was accepted by any driver for ${ride.mainPickupLocation} → ${ride.finalDropLocation}. Tap to re-post.`.slice(
+      0,
+      400
+    );
+
+  let shouldNotify = false;
+  try {
+    await runTransaction(db, async (tx) => {
+      const rideRef = doc(db, 'ride_requirements', ride.id);
+      const snap = await tx.get(rideRef);
+      if (!snap.exists()) return;
+      const latest = snap.data() as RideRequirement;
+      if (!isRideUnassignedOpen(latest) || latest.expiredNotified) return;
+
+      const latestCutoff = getRideExpirationCutoff(latest);
+      if (latestCutoff.cutoffMs === null || Date.now() < latestCutoff.cutoffMs) return;
+
+      tx.update(rideRef, {
+        status: 'expired',
+        expiredNotified: true,
+        expiredAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      shouldNotify = true;
+    });
+  } catch (err) {
+    console.warn('Could not mark ride expired in Firestore (rules may need republish):', err);
+    return false;
+  }
+
+  if (!shouldNotify) return false;
+
+  try {
+    await upsertRideNotification({
+      recipientUid: ride.posterUid,
+      relatedRideId: ride.id,
+      title: `⏰ Ride Expired · ${ride.mainPickupLocation} → ${ride.finalDropLocation}`.slice(
+        0,
+        140
+      ),
+      message: expiredMsg,
+      category: 'ride_expired',
+    });
+  } catch (err) {
+    console.warn('Could not send ride expired notification:', err);
+  }
+
+  void triggerBackgroundPush({
+    title: `⏰ Ride Expired · ${ride.mainPickupLocation} → ${ride.finalDropLocation}`,
+    body: expiredMsg,
+    url: `/?ride=${encodeURIComponent(ride.id)}`,
+    tag: `ride-${ride.id}`,
+    recipientUids: [ride.posterUid],
+  });
+
+  return true;
+}
+
 export async function cancelRideRequirement(
   rideId: string,
   actor: AppUser
@@ -1450,6 +1522,9 @@ export async function acceptRideDirectly(input: {
       }
 
       const rideData = rideSnap.data() as RideRequirement;
+      if (isRideExpiredByTime(rideData)) {
+        throw new Error('Sorry, this ride has already expired and is no longer available.');
+      }
       if (
         !['open', 'Pending', 'offers_received'].includes(rideData.status) ||
         Boolean(rideData.acceptedOfferId) ||
@@ -1747,6 +1822,26 @@ export async function getTripStatusHistory(tripId: string): Promise<TripStatusHi
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `trips/${tripId}/status_history`);
   }
+}
+
+export function subscribeTripStatusHistory(
+  tripId: string,
+  onData: (rows: TripStatusHistoryEntry[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'trips', tripId, 'status_history'),
+    orderBy('createdAt', 'asc'),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as TripStatusHistoryEntry) })));
+    },
+    (err) => {
+      console.warn(`Could not subscribe to trips/${tripId}/status_history:`, err);
+    }
+  );
 }
 
 export async function updateTripProgress(input: {
@@ -2317,6 +2412,54 @@ export async function lookupReferralCode(
   }
 }
 
+function docToReferralRecord(id: string, data: Record<string, unknown>): ReferralRecord {
+  const count = Math.max(
+    0,
+    Math.min(2, Number(data.completedRidesCount ?? data.completedRides ?? 0) || 0)
+  );
+  const credited = Boolean(data.rewardCredited ?? data.credited);
+  return {
+    id,
+    referrerUid: String(data.referrerUid || ''),
+    referrerName: (data.referrerName as string) || 'Referrer',
+    referredUid: String(data.referredUid || id),
+    referredName: String(data.referredName || 'User'),
+    referredRole: String(data.referredRole || 'driver'),
+    referredPhoneMasked: (data.referredPhoneMasked as string) || undefined,
+    referralCode: String(data.referralCode || ''),
+    completedRides: count,
+    completedRidesCount: count,
+    credited,
+    rewardCredited: credited,
+    status: credited ? 'Completed • Coins Credited' : 'Pending',
+    createdAt: data.createdAt,
+  };
+}
+
+export function subscribeReferralsByReferrer(
+  referrerUid: string,
+  onData: (items: ReferralRecord[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'referrals'),
+    where('referrerUid', '==', referrerUid),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs
+        .map((d) => docToReferralRecord(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => getNotificationTimeMs(b.createdAt) - getNotificationTimeMs(a.createdAt));
+      onData(rows);
+    },
+    (err) => {
+      console.warn('Could not subscribe to referrals collection:', err);
+      onData([]);
+    }
+  );
+}
+
 export async function registerReferralOnSignup(input: {
   newUser: AppUser;
   referralCode: string;
@@ -2327,11 +2470,36 @@ export async function registerReferralOnSignup(input: {
     return { applied: false, message: 'Referral code not found.' };
   }
 
+  const referredRole: 'driver' | 'supervisor' =
+    newUser.role === 'supervisor' ? 'supervisor' : 'driver';
+  const referredPhoneMasked = maskPhoneNumber(newUser.mobile);
+
   const boundId = `referral_bound_${newUser.uid}`;
-  const existingBound = await getDoc(doc(db, 'notifications', boundId));
-  if (existingBound.exists()) {
+  const [existingRefDoc, existingBound] = await Promise.all([
+    getDoc(doc(db, 'referrals', newUser.uid)).catch(() => null),
+    getDoc(doc(db, 'notifications', boundId)).catch(() => null),
+  ]);
+  if (existingRefDoc?.exists() || existingBound?.exists()) {
     return { applied: false, message: 'Referral already recorded for this account.' };
   }
+
+  // 1. Canonical referral record in `referrals/{referredUid}` (referrer can read all where referrerUid == auth.uid)
+  await setDoc(doc(db, 'referrals', newUser.uid), {
+    referrerUid: referrer.uid,
+    referrerName: (referrer.fullName || 'Referrer').slice(0, 120),
+    referredUid: newUser.uid,
+    referredName: (newUser.fullName || 'User').slice(0, 120),
+    referredRole,
+    referredPhoneMasked,
+    referralCode: referrer.code.slice(0, 32),
+    completedRidesCount: 0,
+    rewardCredited: false,
+    status: 'pending',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }).catch((err) => {
+    console.warn('Could not write canonical referrals doc (falling back to notification mirror):', err);
+  });
 
   const meta = encodeReferralMeta({
     code: referrer.code,
@@ -2339,12 +2507,13 @@ export async function registerReferralOnSignup(input: {
     referrerName: referrer.fullName,
     referredUid: newUser.uid,
     referredName: newUser.fullName,
-    referredRole: newUser.role,
+    referredRole,
+    referredPhoneMasked,
     completedRides: 0,
     credited: false,
   });
 
-  // 1. Referrer's live progress record (Pending 0/2)
+  // 2. Referrer's live notification mirror (Pending 0/2)
   await setDoc(doc(db, 'notifications', `refprog_${newUser.uid}`), {
     recipientUid: referrer.uid,
     title: `New Referral Joined · ${newUser.fullName}`.slice(0, 140),
@@ -2356,9 +2525,9 @@ export async function registerReferralOnSignup(input: {
     relatedRideId: newUser.uid,
     read: false,
     createdAt: serverTimestamp(),
-  });
+  }).catch(() => undefined);
 
-  // 2. Referred user's binding record (used to check & credit on 2nd completed ride)
+  // 3. Referred user's binding record (backward-compatible mirror)
   await setDoc(doc(db, 'notifications', boundId), {
     recipientUid: newUser.uid,
     title: `Referred by ${referrer.fullName}`.slice(0, 140),
@@ -2367,7 +2536,7 @@ export async function registerReferralOnSignup(input: {
     relatedRideId: newUser.uid,
     read: true,
     createdAt: serverTimestamp(),
-  });
+  }).catch(() => undefined);
 
   return {
     applied: true,
@@ -2377,31 +2546,54 @@ export async function registerReferralOnSignup(input: {
 
 async function checkAndCreditReferralForUser(targetUid: string): Promise<void> {
   if (!targetUid) return;
+
+  const refDocRef = doc(db, 'referrals', targetUid);
   const boundRef = doc(db, 'notifications', `referral_bound_${targetUid}`);
-  const boundSnap = await getDoc(boundRef);
-  if (!boundSnap.exists()) return;
 
-  const boundNotif = { id: boundSnap.id, ...(boundSnap.data() as AppNotification) };
-  const referral = parseReferralRecordFromNotif(boundNotif);
-  if (!referral || referral.credited) return;
+  let referral: ReferralRecord | null = null;
+  let hasCanonicalRefDoc = false;
 
-  // Check deterministic payout doc to strictly prevent duplicate credits
+  // Prefer canonical `referrals/{targetUid}` doc (readable across driver/supervisor on trip completion)
+  try {
+    const refSnap = await getDoc(refDocRef);
+    if (refSnap.exists()) {
+      hasCanonicalRefDoc = true;
+      referral = docToReferralRecord(refSnap.id, refSnap.data() as Record<string, unknown>);
+    }
+  } catch (err) {
+    console.warn('Could not read referrals doc:', err);
+  }
+
+  // Legacy fallback for accounts referred before `referrals` collection existed
+  if (!referral) {
+    try {
+      const boundSnap = await getDoc(boundRef);
+      if (boundSnap.exists()) {
+        const boundNotif = { id: boundSnap.id, ...(boundSnap.data() as AppNotification) };
+        referral = parseReferralRecordFromNotif(boundNotif);
+      }
+    } catch {
+      // Expected if another user tries to read legacy recipient-scoped notification doc
+    }
+  }
+
+  if (!referral || referral.credited || referral.rewardCredited) return;
+
+  // Deterministic payout doc IDs strictly prevent duplicate credits
   const welcomeDocId = `coin_ref_${targetUid}_welcome`;
   const referrerDocId = `coin_ref_${targetUid}_referrer`;
-  const existingWelcome = await getDoc(doc(db, 'notifications', welcomeDocId));
-  if (existingWelcome.exists()) return;
+  const welcomeRef = doc(db, 'notifications', welcomeDocId);
+  const referrerCreditRef = doc(db, 'notifications', referrerDocId);
 
-  // Count completed rides (drivers: providerUid, supervisors: posterUid)
+  // Count completed rides WITHOUT requiring a composite Firestore index
   const field = referral.referredRole === 'supervisor' ? 'posterUid' : 'providerUid';
   const tripsSnap = await getDocs(
-    query(
-      collection(db, 'trips'),
-      where(field, '==', targetUid),
-      where('status', '==', 'Trip Completed'),
-      limit(20)
-    )
+    query(collection(db, 'trips'), where(field, '==', targetUid), limit(100))
   );
-  const completedCount = Math.min(2, tripsSnap.size);
+  const completedTripCount = tripsSnap.docs.filter(
+    (d) => (d.data() as TripRecord).status === 'Trip Completed'
+  ).length;
+  const completedCount = Math.min(2, completedTripCount);
   const shouldCredit = completedCount >= 2;
 
   const updatedMeta = encodeReferralMeta({
@@ -2411,32 +2603,36 @@ async function checkAndCreditReferralForUser(targetUid: string): Promise<void> {
     referredUid: targetUid,
     referredName: referral.referredName,
     referredRole: referral.referredRole,
+    referredPhoneMasked: referral.referredPhoneMasked,
     completedRides: completedCount,
     credited: shouldCredit,
   });
 
-  // Update referrer's live progress record (0/2 -> 1/2 -> 2/2)
-  await setDoc(doc(db, 'notifications', `refprog_${targetUid}`), {
-    recipientUid: referral.referrerUid,
-    title: shouldCredit
-      ? `Referral Completed · ${referral.referredName}`
-      : `Referral Progress · ${referral.referredName} (${completedCount}/2)`,
-    message: shouldCredit
-      ? `${referral.referredName} completed 2/2 rides! Completed • Coins Credited. ${updatedMeta}`.slice(
-          0,
-          400
-        )
-      : `${referral.referredName} completed ${completedCount}/2 rides. ${updatedMeta}`.slice(
-          0,
-          400
-        ),
-    category: 'referral_signup',
-    relatedRideId: targetUid,
-    read: false,
-    createdAt: serverTimestamp(),
-  }).catch(() => undefined);
-
   if (!shouldCredit) {
+    if (hasCanonicalRefDoc) {
+      await updateDoc(refDocRef, {
+        completedRidesCount: completedCount,
+        rewardCredited: false,
+        status: completedCount >= 1 ? 'in_progress' : 'pending',
+        updatedAt: serverTimestamp(),
+      }).catch((err) => {
+        console.warn('Could not update referral progress:', err);
+      });
+    }
+
+    await setDoc(doc(db, 'notifications', `refprog_${targetUid}`), {
+      recipientUid: referral.referrerUid,
+      title: `Referral Progress · ${referral.referredName} (${completedCount}/2)`.slice(0, 140),
+      message: `${referral.referredName} completed ${completedCount}/2 rides. ${updatedMeta}`.slice(
+        0,
+        400
+      ),
+      category: 'referral_signup',
+      relatedRideId: targetUid,
+      read: false,
+      createdAt: serverTimestamp(),
+    }).catch(() => undefined);
+
     await setDoc(boundRef, {
       recipientUid: targetUid,
       title: `Referral Progress (${completedCount}/2)`,
@@ -2452,33 +2648,79 @@ async function checkAndCreditReferralForUser(targetUid: string): Promise<void> {
     return;
   }
 
-  // Credit +100 Coins to Referrer
-  await setDoc(doc(db, 'notifications', referrerDocId), {
+  // Completed 2/2 rides -> Atomically mark rewardCredited=true & credit BOTH wallets once!
+  const referrerMsg = `🪙 ${referral.referredName} completed 2/2 rides! +100 Coins added to your wallet!`;
+  const welcomeMsg = `🪙 Congrats! You completed 2/2 rides — +50 Welcome Coins added!`;
+  let didCreditNow = false;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      if (hasCanonicalRefDoc) {
+        const latestRef = await tx.get(refDocRef);
+        if (!latestRef.exists()) return;
+        const latestData = latestRef.data() as Record<string, unknown>;
+        if (Boolean(latestData.rewardCredited)) return;
+      }
+
+      tx.set(referrerCreditRef, {
+        recipientUid: referral!.referrerUid,
+        title: '🪙 +100 Referral Coins Added!',
+        message: `${referrerMsg} ${encodeCoinMeta({
+          amount: 100,
+          kind: 'referrer_bonus',
+          relatedUserUid: targetUid,
+        })}`.slice(0, 400),
+        category: 'coins_credit',
+        relatedRideId: targetUid,
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.set(welcomeRef, {
+        recipientUid: targetUid,
+        title: '🪙 +50 Welcome Coins Added!',
+        message: `${welcomeMsg} ${encodeCoinMeta({
+          amount: 50,
+          kind: 'welcome_bonus',
+          relatedUserUid: referral!.referrerUid,
+        })}`.slice(0, 400),
+        category: 'coins_credit',
+        relatedRideId: targetUid,
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+
+      if (hasCanonicalRefDoc) {
+        tx.update(refDocRef, {
+          completedRidesCount: 2,
+          rewardCredited: true,
+          status: 'completed',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      didCreditNow = true;
+    });
+  } catch (err) {
+    console.warn('Atomic referral payout transaction failed:', err);
+    return;
+  }
+
+  if (!didCreditNow) return;
+
+  // Mirror progress docs for backward compatibility
+  await setDoc(doc(db, 'notifications', `refprog_${targetUid}`), {
     recipientUid: referral.referrerUid,
-    title: '🪙 +100 Referral Coins Added!',
-    message: `🪙 Congrats! 2 rides completed — +100 Coins added to your wallet! (${referral.referredName}) ${encodeCoinMeta(
-      { amount: 100, kind: 'referrer_bonus', relatedUserUid: targetUid }
-    )}`.slice(0, 400),
-    category: 'coins_credit',
+    title: `Referral Completed · ${referral.referredName}`.slice(0, 140),
+    message: `${referral.referredName} completed 2/2 rides! +100 Coins Earned. ${updatedMeta}`.slice(
+      0,
+      400
+    ),
+    category: 'referral_signup',
     relatedRideId: targetUid,
     read: false,
     createdAt: serverTimestamp(),
-  });
+  }).catch(() => undefined);
 
-  // Credit +50 Welcome Coins to Referred User
-  await setDoc(doc(db, 'notifications', welcomeDocId), {
-    recipientUid: targetUid,
-    title: '🪙 +50 Welcome Coins Added!',
-    message: `🪙 Congrats! 2 rides completed — +50 Welcome Coins added to your wallet! ${encodeCoinMeta(
-      { amount: 50, kind: 'welcome_bonus', relatedUserUid: referral.referrerUid }
-    )}`.slice(0, 400),
-    category: 'coins_credit',
-    relatedRideId: targetUid,
-    read: false,
-    createdAt: serverTimestamp(),
-  });
-
-  // Mark bound doc as credited
   await setDoc(boundRef, {
     recipientUid: targetUid,
     title: 'Referral Completed · Coins Credited',
@@ -2488,6 +2730,22 @@ async function checkAndCreditReferralForUser(targetUid: string): Promise<void> {
     read: true,
     createdAt: serverTimestamp(),
   }).catch(() => undefined);
+
+  // Send background push alerts to BOTH Referrer & Referred User
+  void triggerBackgroundPush({
+    title: '🪙 +100 Referral Coins Added!',
+    body: referrerMsg,
+    url: '/?section=refer_earn',
+    tag: `ref-credit-${targetUid}-referrer`,
+    recipientUids: [referral.referrerUid],
+  });
+  void triggerBackgroundPush({
+    title: '🪙 +50 Welcome Coins Added!',
+    body: welcomeMsg,
+    url: '/?section=refer_earn',
+    tag: `ref-credit-${targetUid}-welcome`,
+    recipientUids: [targetUid],
+  });
 }
 
 export async function checkAndCreditReferralOnTripComplete(trip: TripRecord): Promise<void> {
@@ -2530,6 +2788,7 @@ export async function fetchAdminOverviewData(): Promise<{
       logsSnap,
       notifsSnap,
       paymentsSnap,
+      referralsSnap,
     ] = await Promise.all([
       getDocs(query(collection(db, 'users'), limit(100))),
       getDocs(query(collection(db, 'agencies'), limit(100))),
@@ -2543,16 +2802,24 @@ export async function fetchAdminOverviewData(): Promise<{
       getDocs(query(collection(db, 'activity_logs'), limit(100))),
       getDocs(query(collection(db, 'notifications'), limit(200))),
       getDocs(query(collection(db, 'payment_records'), limit(200))),
+      getDocs(query(collection(db, 'referrals'), limit(200))).catch(() => null),
     ]);
 
     const allNotifs = notifsSnap.docs.map((d) => ({
       id: d.id,
       ...(d.data() as AppNotification),
     }));
-    const referrals = allNotifs
+    const legacyReferrals = allNotifs
       .filter((n) => n.category === 'referral_signup')
       .map(parseReferralRecordFromNotif)
       .filter((r): r is ReferralRecord => Boolean(r));
+    const canonicalReferrals = referralsSnap
+      ? referralsSnap.docs.map((d) => docToReferralRecord(d.id, d.data() as Record<string, unknown>))
+      : [];
+    const referralMap = new Map<string, ReferralRecord>();
+    legacyReferrals.forEach((r) => referralMap.set(r.referredUid, r));
+    canonicalReferrals.forEach((r) => referralMap.set(r.referredUid, r));
+    const referrals = Array.from(referralMap.values());
     const coinCredits = allNotifs
       .filter((n) => n.category === 'coins_credit')
       .map(parseCoinEntryFromNotif)

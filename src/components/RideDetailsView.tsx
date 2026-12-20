@@ -74,6 +74,7 @@ const STATUS_LABELS: Record<RideRequirement['status'], string> = {
   in_progress: 'In Progress',
   completed: 'Completed',
   cancelled: 'Cancelled',
+  expired: 'Expired',
 };
 
 export const RideDetailsView: React.FC<RideDetailsViewProps> = ({

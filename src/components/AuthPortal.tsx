@@ -213,7 +213,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
       supForm.state.trim().length < 2
     ) {
       setErrorMsg(
-        'Complete all required fields (2+ chars for name, agency, city, state; 7+ digits for mobile).'
+        'Complete all required fields (2+ chars for name, company name, city, state; 7+ digits for mobile).'
       );
       return;
     }
@@ -509,14 +509,14 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Agency Name *
+                        Company Name *
                       </label>
                       <input
                         type="text"
                         required
                         value={supForm.agencyName}
                         onChange={(e) => setSupForm({ ...supForm, agencyName: e.target.value })}
-                        placeholder="e.g., Deccan Travels"
+                        placeholder="e.g., Deccan Corporate Mobility"
                         className="w-full min-h-[44px] px-3.5 py-2.5 text-sm input-field"
                       />
                     </div>

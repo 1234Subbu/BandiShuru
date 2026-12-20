@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   TRIP_STATUS_FLOW,
+  formatCutoffTimeLabel,
   formatPaymentTypeLabel,
   formatTripStatusLabel,
   type AppUser,
@@ -26,6 +27,7 @@ import {
   confirmTripPaymentReceived,
   getTripStatusHistory,
   reportTripPaymentNotReceived,
+  subscribeTripStatusHistory,
   updateTripProgress,
 } from '../services/fleetService';
 import { formatFirestoreTime } from '../lib/firebase';
@@ -95,6 +97,88 @@ export const TripManagementView: React.FC<TripManagementViewProps> = ({
     }
     return true;
   });
+
+  // Live subscribe to status_history for visible trips so pickup/start/complete updates show immediately on the card
+  const visibleTripIdsKey = filtered
+    .map((t) => t.id)
+    .filter((id) => Boolean(id) && !id.startsWith('opt_'))
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    if (!visibleTripIdsKey) return;
+    const ids = visibleTripIdsKey.split(',');
+    const unsubs = ids.map((tripId) =>
+      subscribeTripStatusHistory(tripId, (rows) => {
+        setHistories((prev) => ({ ...prev, [tripId]: rows }));
+      })
+    );
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [visibleTripIdsKey]);
+
+  const formatShortDate = (dateStr: string): string => {
+    if (!dateStr) return '—';
+    const parsed = new Date(`${dateStr}T00:00:00`);
+    if (Number.isNaN(parsed.getTime())) return dateStr;
+    return parsed.toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  };
+
+  const getLiveUpdateChips = (trip: TripRecord): string[] => {
+    const entries = histories[trip.id] || [];
+    const chips: string[] = [];
+    const pushUnique = (label: string) => {
+      const clean = label.trim();
+      if (clean && !chips.includes(clean)) chips.push(clean);
+    };
+
+    for (const h of entries) {
+      const statusStr = String(h.status || '');
+      const cleanNote = String(h.note || '').replace(/\s*\[pax:[^\]]+\]/g, '').trim();
+      if (/employee picked|passenger picked/i.test(statusStr)) {
+        const match = cleanNote.match(/^(?:Employee|Passenger)\s*#\d+[^:]*/i);
+        const namePart = cleanNote.split(':')[1]?.trim();
+        pushUnique(
+          match
+            ? `${match[0].trim()} Picked${namePart ? ` (${namePart})` : ''}`
+            : 'Employee Picked'
+        );
+      } else if (statusStr === 'Trip Started') {
+        pushUnique('Trip Started');
+      } else if (statusStr === 'Driver Reached Pickup') {
+        pushUnique('Reached Pickup');
+      } else if (statusStr === 'Passengers Picked Up') {
+        pushUnique('All Employees Picked');
+      } else if (statusStr === 'Trip Completed') {
+        pushUnique('Ride Completed');
+      } else if (statusStr === 'Cancelled') {
+        pushUnique('Cancelled');
+      }
+    }
+
+    if (chips.length === 0) {
+      if (
+        ['Trip Confirmed', 'Driver Assigned', 'Vehicle Assigned'].includes(trip.status) &&
+        trip.posterUid === currentUser.uid
+      ) {
+        pushUnique(`Accepted by ${trip.driverName || 'Driver'}`);
+      } else {
+        pushUnique(formatTripStatusLabel(trip.status));
+      }
+    } else if (
+      trip.status === 'Trip Completed' &&
+      !chips.includes('Ride Completed')
+    ) {
+      pushUnique('Ride Completed');
+    }
+
+    return chips;
+  };
 
   const toggleExpand = async (tripId: string) => {
     if (expandedId === tripId) {
@@ -241,13 +325,15 @@ export const TripManagementView: React.FC<TripManagementViewProps> = ({
                     <div>
                       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1">
                         <span className="font-mono-num">
-                          {trip.travelDate} {trip.reportingTime}
+                          {formatShortDate(trip.travelDate)} · Reporting:{' '}
+                          {formatCutoffTimeLabel(trip.reportingTime)}
                         </span>
                       </div>
-                      <h2 className="text-lg font-bold text-[#0A192F]">{trip.routeSummary}</h2>
+                      <h2 className="text-lg font-bold text-[#0A192F]">
+                        {trip.routeSummary.replace(/\s*->\s*/g, ' → ')}
+                      </h2>
                       <p className="text-xs text-slate-600 mt-1">
-                        Agency: {trip.agencyName || '—'} · Provider: {trip.providerName || '—'} ·
-                        Vehicle:{' '}
+                        Provider: {trip.providerName || '—'} · Vehicle:{' '}
                         <span className="font-mono-num font-semibold text-[#0F172A]">
                           {trip.vehicleRegistration || '—'}
                         </span>{' '}
@@ -255,26 +341,34 @@ export const TripManagementView: React.FC<TripManagementViewProps> = ({
                       </p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span
-                        className={`text-xs font-bold px-2.5 py-1 rounded-full ${
-                          trip.status === 'Trip Completed'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : trip.status === 'Cancelled'
-                            ? 'bg-red-50 text-red-700 border border-red-200'
-                            : ['Trip Confirmed', 'Driver Assigned', 'Vehicle Assigned'].includes(
-                                trip.status
-                              ) && trip.posterUid === currentUser.uid
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-sky-50 text-[#0284C7] border border-sky-200'
-                        }`}
-                      >
-                        {['Trip Confirmed', 'Driver Assigned', 'Vehicle Assigned'].includes(
-                          trip.status
-                        ) && trip.posterUid === currentUser.uid
-                          ? `Accepted by ${trip.driverName || 'Driver'}`
-                          : formatTripStatusLabel(trip.status)}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {getLiveUpdateChips(trip).map((chip, chipIdx, allChips) => {
+                          const isDone = chip === 'Ride Completed';
+                          const isCancel = chip === 'Cancelled';
+                          const isPicked = /Picked/i.test(chip);
+                          const isLatest = chipIdx === allChips.length - 1;
+                          return (
+                            <span
+                              key={`${trip.id}-${chip}`}
+                              className={`text-[11px] font-bold px-2.5 py-1 rounded-full border whitespace-nowrap ${
+                                isDone
+                                  ? 'bg-emerald-600 text-white border-emerald-700'
+                                  : isCancel
+                                  ? 'bg-red-50 text-red-700 border-red-200'
+                                  : isPicked
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : isLatest
+                                  ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                                  : 'bg-slate-100 text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              {isPicked ? '✓ ' : isDone ? '✓ ' : ''}
+                              {chip}
+                            </span>
+                          );
+                        })}
+                      </div>
                       {!isTerminal && (
                         <button
                           type="button"

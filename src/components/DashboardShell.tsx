@@ -25,6 +25,7 @@ import {
   extractTripShiftTime,
   extractTripShiftType,
   formatPaymentTypeLabel,
+  isRideExpiredByTime,
   parseCoinEntryFromNotif,
   type AppNotification,
   type AppUser,
@@ -38,6 +39,7 @@ import {
 import {
   acceptRideDirectly,
   acceptVehicleOffer,
+  expireUnassignedRide,
   getMyVehicles,
   ensureUserReferralCode,
   getDriverDutyStatus,
@@ -170,6 +172,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [availableRides, setAvailableRides] = useState<RideRequirement[]>([]);
   const [myPostedRides, setMyPostedRides] = useState<RideRequirement[]>([]);
   const [ridesLoading, setRidesLoading] = useState(true);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const expiringRideIdsRef = useRef<Set<string>>(new Set());
 
   const [myVehicles, setMyVehicles] = useState<Vehicle[]>([]);
   const [receivedOffers, setReceivedOffers] = useState<VehicleOffer[]>([]);
@@ -463,7 +467,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       }
     });
     const getNotifTrackKey = (n: AppNotification): string =>
-      (n.category === 'ride_approved' || n.category === 'trip_status') && n.relatedRideId
+      (n.category === 'ride_approved' ||
+        n.category === 'trip_status' ||
+        n.category === 'ride_expired') &&
+      n.relatedRideId
         ? `ride:${n.relatedRideId}`
         : n.id || '';
 
@@ -499,7 +506,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         });
 
         const latestRideNotification = newlyArrivedUnread.find(
-          (n) => n.category === 'ride_approved' || n.category === 'trip_status'
+          (n) =>
+            n.category === 'ride_approved' ||
+            n.category === 'trip_status' ||
+            n.category === 'ride_expired'
         );
 
         rows.forEach((n) => {
@@ -544,12 +554,12 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   }, [currentUser.uid]);
 
   useEffect(() => {
-    if (currentUser.role === 'driver' && !isAdmin) return;
+    if (!isAdmin) return;
     const unsub = subscribeOnlineDriversCount((online) => {
       setOnlineDriversCount(online);
     });
     return unsub;
-  }, [currentUser.role, isAdmin]);
+  }, [isAdmin]);
 
   const handleToggleDriverDuty = async () => {
     if (dutyBusy) return;
@@ -632,12 +642,51 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     : showPostedActiveRidesOption
     ? dashboardBoardTab
     : 'available';
+  // Live 15s clock tick for real-time ride auto-expiration
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Real-time auto-expiration sweep (idempotent — marks expired & alerts posting supervisor once)
+  useEffect(() => {
+    const candidates = [...availableRides, ...myPostedRides];
+    const seen = new Set<string>();
+    for (const ride of candidates) {
+      if (seen.has(ride.id)) continue;
+      seen.add(ride.id);
+      if (ride.status === 'expired' || ride.expiredNotified) continue;
+      if (ride.assignedProviderUid || ride.acceptedOfferId) continue;
+      if (!isRideExpiredByTime(ride, nowMs)) continue;
+      if (expiringRideIdsRef.current.has(ride.id)) continue;
+
+      expiringRideIdsRef.current.add(ride.id);
+      void expireUnassignedRide(ride).catch(() => {
+        expiringRideIdsRef.current.delete(ride.id);
+      });
+    }
+  }, [availableRides, myPostedRides, nowMs]);
+
+  const liveAvailableRides = availableRides.filter(
+    (r) => !isRideExpiredByTime(r, nowMs) && !r.assignedProviderUid && !r.acceptedOfferId
+  );
+
   const myPendingPostedRides = myPostedRides.filter(
     (r) =>
       r.posterUid === currentUser.uid &&
       ['open', 'Pending', 'offers_received'].includes(r.status) &&
       !r.assignedProviderUid &&
-      !r.acceptedOfferId
+      !r.acceptedOfferId &&
+      !isRideExpiredByTime(r, nowMs)
+  );
+  const myExpiredPostedRides = myPostedRides.filter(
+    (r) =>
+      r.posterUid === currentUser.uid &&
+      !r.assignedProviderUid &&
+      !r.acceptedOfferId &&
+      r.status !== 'cancelled' &&
+      r.status !== 'completed' &&
+      isRideExpiredByTime(r, nowMs)
   );
   const startedDriverTrip =
     trips.find(
@@ -1852,12 +1901,12 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                         />
                         <span>{isDriverOnline ? '🟢 On Duty' : '🔴 Off Duty'}</span>
                       </button>
-                    ) : (
+                    ) : isAdmin ? (
                       <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                         <span>{onlineDriversCount} Online Driver{onlineDriversCount === 1 ? '' : 's'}</span>
                       </span>
-                    )}
+                    ) : null}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto shrink-0">
@@ -1881,7 +1930,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                             effectiveDashboardBoardTab === 'available' ? 'text-[#0284C7]' : 'text-sky-200'
                           }`}
                         />
-                        <span>Available Rides ({availableRides.length})</span>
+                        <span>Available Rides ({liveAvailableRides.length})</span>
                       </motion.button>
                     )}
 
@@ -1912,7 +1961,11 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                           />
                         )}
                         <span>
-                          Active Rides ({postedActiveTrips.length + myPendingPostedRides.length})
+                          Active Rides (
+                          {postedActiveTrips.length +
+                            myPendingPostedRides.length +
+                            myExpiredPostedRides.length}
+                          )
                         </span>
                       </motion.button>
                     )}
@@ -1959,6 +2012,16 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                         onRepeatRide={canPostRide ? (id) => void handleRepeatRide(id) : undefined}
                       />
                     )}
+                    {myExpiredPostedRides.length > 0 && (
+                      <AvailableRidesView
+                        rides={myExpiredPostedRides}
+                        loading={false}
+                        onlyMine
+                        currentUid={currentUser.uid}
+                        title="Expired Rides (Unaccepted)"
+                        onRepeatRide={canPostRide ? (id) => void handleRepeatRide(id) : undefined}
+                      />
+                    )}
                   </div>
                 ) : hasActiveDriverRide ? (
                   <div className="surface-card rounded-2xl p-4 text-center border-emerald-200 bg-emerald-50/40">
@@ -1982,7 +2045,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   </div>
                 ) : (
                   <AvailableRidesView
-                    rides={availableRides}
+                    rides={liveAvailableRides}
                     loading={ridesLoading}
                     currentUid={currentUser.uid}
                     title="Available Rides"
@@ -2500,6 +2563,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 trips={trips}
                 currentUserRole={currentUser.role}
                 onOpenRideId={openRideById}
+                onOpenRefer={() => setSection('refer_earn')}
+                onRepostRide={canPostRide ? (rideId) => void handleRepeatRide(rideId) : undefined}
               />
             </motion.div>
           )}

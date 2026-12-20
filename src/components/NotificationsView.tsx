@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { motion } from 'motion/react';
-import { ArrowRight, Bell, CheckCircle2, Navigation, Truck, XCircle } from 'lucide-react';
+import { ArrowRight, Bell, CheckCircle2, Gift, Navigation, Truck, XCircle } from 'lucide-react';
 import {
   stripInternalNotifTags,
   type AppNotification,
@@ -15,6 +15,8 @@ interface NotificationsViewProps {
   trips?: TripRecord[];
   currentUserRole?: UserRole;
   onOpenRideId?: (rideId: string, focusSection?: 'offers') => void;
+  onOpenRefer?: () => void;
+  onRepostRide?: (rideId: string) => void;
 }
 
 function parseNotificationDate(ts: unknown): Date | null {
@@ -68,6 +70,8 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
   trips = [],
   currentUserRole,
   onOpenRideId,
+  onOpenRefer,
+  onRepostRide,
 }) => {
   const handleMarkSingleRead = (notification: AppNotification) => {
     if (!notification.read && notification.id) {
@@ -142,9 +146,19 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
 
               <div className="surface-card rounded-2xl divide-y divide-slate-100 overflow-hidden">
                 {group.items.map((n, idx) => {
+                  const isExpiredNotification =
+                    n.category === 'ride_expired' ||
+                    /\bride expired\b/i.test(n.title || '');
+                  const isReferralNotification =
+                    n.category === 'referral_signup' ||
+                    n.category === 'coins_credit' ||
+                    /\b(new referral joined|referral progress|referral completed|referral coins|welcome coins)\b/i.test(
+                      n.title || ''
+                    );
                   const isOfferNotification =
-                    n.category === 'offer_received' ||
-                    n.title.toLowerCase().includes('new vehicle offer');
+                    !isReferralNotification &&
+                    (n.category === 'offer_received' ||
+                      n.title.toLowerCase().includes('new vehicle offer'));
                   const isOfferClosed =
                     n.category === 'offer_closed' ||
                     n.title.toLowerCase().includes('requirement assigned') ||
@@ -181,8 +195,8 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                       transition={{ duration: 0.2, delay: Math.min(idx * 0.03, 0.18) }}
                       onClick={() => handleMarkSingleRead(n)}
                       className={`p-4 sm:p-5 flex items-start justify-between gap-4 transition-colors ${
-                        isOfferClosed
-                          ? 'bg-red-50/45 hover:bg-red-50/70'
+                        isOfferClosed || isExpiredNotification
+                          ? 'bg-red-50/55 hover:bg-red-50/80'
                           : n.read
                           ? 'bg-white hover:bg-slate-50/70'
                           : 'bg-gradient-to-r from-sky-50/80 via-sky-50/30 to-transparent'
@@ -190,6 +204,11 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                     >
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
+                          {isExpiredNotification && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-red-600 text-white">
+                              Expired
+                            </span>
+                          )}
                           {isOfferClosed && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-red-100 text-red-700">
                               <XCircle className="w-3 h-3" />
@@ -213,9 +232,9 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                         </p>
                       </div>
 
-                      {n.relatedRideId && onOpenRideId && (
+                      {(isReferralNotification ? Boolean(onOpenRefer) : Boolean(n.relatedRideId && onOpenRideId)) && (
                         <div className="flex items-center gap-2 shrink-0">
-                          {isOfferNotification ? (
+                          {isReferralNotification ? (
                             <motion.button
                               whileHover={{ y: -1 }}
                               whileTap={{ scale: 0.97 }}
@@ -223,7 +242,36 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleMarkSingleRead(n);
-                                onOpenRideId(n.relatedRideId!, 'offers');
+                                onOpenRefer?.();
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-gradient-to-r from-violet-600 to-amber-500 rounded-xl shadow-sm shadow-violet-950/15 hover:brightness-110 transition-all cursor-pointer whitespace-nowrap"
+                            >
+                              <Gift className="w-3.5 h-3.5 text-amber-100" />
+                              <span>Check Refer</span>
+                            </motion.button>
+                          ) : isExpiredNotification && onRepostRide && n.relatedRideId ? (
+                            <motion.button
+                              whileHover={{ y: -1 }}
+                              whileTap={{ scale: 0.97 }}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleMarkSingleRead(n);
+                                onRepostRide(n.relatedRideId!);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-sm transition-all cursor-pointer whitespace-nowrap"
+                            >
+                              <span>🔄 Re-Post Ride</span>
+                            </motion.button>
+                          ) : isOfferNotification ? (
+                            <motion.button
+                              whileHover={{ y: -1 }}
+                              whileTap={{ scale: 0.97 }}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleMarkSingleRead(n);
+                                onOpenRideId?.(n.relatedRideId!, 'offers');
                               }}
                               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#099EC3] rounded-xl shadow-sm shadow-sky-950/15 hover:brightness-110 transition-all cursor-pointer whitespace-nowrap"
                             >
@@ -237,7 +285,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleMarkSingleRead(n);
-                                onOpenRideId(n.relatedRideId!);
+                                onOpenRideId?.(n.relatedRideId!);
                               }}
                               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
                             >
@@ -252,7 +300,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleMarkSingleRead(n);
-                                onOpenRideId(n.relatedRideId!);
+                                onOpenRideId?.(n.relatedRideId!);
                               }}
                               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-gradient-to-r from-[#0A192F] via-[#133563] to-[#0284C7] rounded-xl shadow-sm shadow-sky-950/15 hover:brightness-110 transition-all cursor-pointer whitespace-nowrap"
                             >
