@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CarFront, CheckCircle2, FileText, Plus, Trash2, UserCircle } from 'lucide-react';
-import { getPushPermissionState, subscribeUserToPush } from '../lib/webPush';
+import {
+  getPushPermissionState,
+  sendTestPushNotification,
+  subscribeUserToPush,
+} from '../lib/webPush';
 import {
   VEHICLE_TYPES,
   type AppUser,
@@ -365,16 +369,28 @@ export const DriverFleetView: React.FC<DriverFleetViewProps> = ({
                     : 'Get lock-screen ride alerts with sound.'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  const res = await subscribeUserToPush(currentUser, savePushSubscription);
-                  setBanner(res.message);
-                }}
-                className="px-3 py-1.5 text-xs font-semibold text-[#0284C7] bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
-              >
-                {getPushPermissionState() === 'granted' ? 'Alerts Active' : 'Enable Push Alerts'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await subscribeUserToPush(currentUser, savePushSubscription);
+                    setBanner(res.message);
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-[#0284C7] bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
+                >
+                  {getPushPermissionState() === 'granted' ? 'Alerts Active' : 'Enable Push Alerts'}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await sendTestPushNotification(currentUser);
+                    setBanner(res.message);
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 whitespace-nowrap"
+                >
+                  📲 Send Test Push
+                </button>
+              </div>
             </div>
 
             <div className="pt-1">

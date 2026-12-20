@@ -414,13 +414,26 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
               Offer Vehicle
             </motion.button>
           )}
-          <a
-            href={`tel:${ride.supervisorMobile}`}
-            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#0A192F] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
-          >
-            <Phone className="w-3 h-3 text-[#0284C7]" />
-            Call Supervisor
-          </a>
+          {(currentUser.role === 'driver' || currentUser.role === 'admin') &&
+            ride.supervisorMobile && (
+              <a
+                href={`tel:${ride.supervisorMobile}`}
+                className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#0A192F] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Phone className="w-3 h-3 text-[#0284C7]" />
+                📞 Call Supervisor
+              </a>
+            )}
+          {(currentUser.role === 'supervisor' || currentUser.role === 'admin') &&
+            (assignedTrip?.driverContact || ride.driverPhone) && (
+              <a
+                href={`tel:${assignedTrip?.driverContact || ride.driverPhone}`}
+                className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 border border-emerald-700 rounded-lg hover:bg-emerald-700 whitespace-nowrap"
+              >
+                <Phone className="w-3 h-3" />
+                📞 Call Driver
+              </a>
+            )}
           {canViewPassengersAndRoute && (
             <button
               type="button"

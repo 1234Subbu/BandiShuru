@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  calculateDynamicRideProgress,
   extractEscortInfo,
   extractTripShiftTime,
   extractTripShiftType,
@@ -118,9 +119,15 @@ export const ActiveRideModal: React.FC<ActiveRideModalProps> = ({
     history.some((h) => h.status === 'Trip Started');
 
   const pickedCount = passengers.filter(isPassengerPicked).length;
+  const totalEmployees = passengers.length || rideDetails?.passengerCount || 0;
+  const progressPct = calculateDynamicRideProgress({
+    tripStatus: effectiveStatus,
+    history,
+    totalEmployees,
+    completedEmployees: pickedCount,
+  });
   const totalCheckpoints = 1 + passengers.length;
   const completedCheckpoints = (tripStarted ? 1 : 0) + pickedCount;
-  const progressPct = Math.round((completedCheckpoints / Math.max(1, totalCheckpoints)) * 100);
 
   const isProvider = Boolean(trip && trip.providerUid === currentUser.uid);
   const isTerminal =
@@ -259,14 +266,27 @@ export const ActiveRideModal: React.FC<ActiveRideModalProps> = ({
                     <span className="text-[11px] font-bold uppercase tracking-wider text-[#0284C7]">
                       Ride Details
                     </span>
-                    <div className="flex items-center gap-2">
-                      <a
-                        href={`tel:${rideDetails.supervisorMobile}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0284C7] hover:bg-[#0369A1] rounded-lg"
-                      >
-                        <Phone className="w-3 h-3" />
-                        Call Supervisor
-                      </a>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(currentUser.role === 'driver' || currentUser.role === 'admin') &&
+                        rideDetails.supervisorMobile && (
+                          <a
+                            href={`tel:${rideDetails.supervisorMobile}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0284C7] hover:bg-[#0369A1] rounded-lg"
+                          >
+                            <Phone className="w-3 h-3" />
+                            📞 Call Supervisor
+                          </a>
+                        )}
+                      {(currentUser.role === 'supervisor' || currentUser.role === 'admin') &&
+                        trip?.driverContact && (
+                          <a
+                            href={`tel:${trip.driverContact}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+                          >
+                            <Phone className="w-3 h-3" />
+                            📞 Call Driver
+                          </a>
+                        )}
                       {onOpenRideDetails && (
                         <button
                           type="button"

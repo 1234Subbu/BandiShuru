@@ -729,19 +729,36 @@ export async function listRideRequirements(): Promise<RideRequirement[]> {
 }
 
 export function subscribeAvailableRides(
-  onData: (rides: RideRequirement[]) => void
+  onData: (rides: RideRequirement[]) => void,
+  onRemoved?: (removedRides: RideRequirement[]) => void
 ): Unsubscribe {
   const q = query(
     collection(db, 'ride_requirements'),
     where('status', 'in', ['open', 'Pending', 'offers_received']),
     limit(100)
   );
+  let initialized = false;
   return onSnapshot(
     q,
     (snap) => {
+      if (initialized && onRemoved) {
+        const removed = snap
+          .docChanges()
+          .filter((c) => c.type === 'removed')
+          .map((c) => c.doc.data() as RideRequirement);
+        if (removed.length > 0) {
+          onRemoved(removed);
+        }
+      }
+      initialized = true;
       const items = snap.docs
         .map((d) => d.data() as RideRequirement)
-        .filter((r) => !r.assignedProviderUid && !r.acceptedOfferId)
+        .filter(
+          (r) =>
+            ['open', 'Pending', 'offers_received'].includes(r.status) &&
+            !r.assignedProviderUid &&
+            !r.acceptedOfferId
+        )
         .sort((a, b) => {
           const ta = (a.createdAt as { seconds?: number })?.seconds ?? 0;
           const tb = (b.createdAt as { seconds?: number })?.seconds ?? 0;
@@ -2257,12 +2274,14 @@ export async function savePushSubscription(
   subscriptionJson: Record<string, unknown>
 ): Promise<void> {
   const serialized = JSON.stringify(subscriptionJson);
-  const safeMsg = serialized.slice(0, 398);
+  if (serialized.length > 1995) {
+    throw new Error('Push subscription payload exceeds maximum allowed size.');
+  }
   const docId = `pushsub_${user.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40)}`;
   await setDoc(doc(db, 'notifications', docId), {
     recipientUid: user.uid,
     title: `Push Subscription · ${user.role}`.slice(0, 140),
-    message: safeMsg,
+    message: serialized,
     category: 'push_subscription',
     relatedRideId: user.uid,
     read: true,

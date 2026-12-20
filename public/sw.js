@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bandishuru-shell-v2';
+const CACHE_NAME = 'bandishuru-shell-v3';
 const SHELL_ASSETS = ['/', '/index.html', '/manifest.json', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -86,11 +86,18 @@ self.addEventListener('push', (event) => {
     silent: false,
   };
 
+  const badgeCount =
+    typeof payload.unreadCount === 'number' && payload.unreadCount > 0
+      ? payload.unreadCount
+      : 1;
+
   event.waitUntil(
     Promise.all([
       self.registration.showNotification(payload.title || 'BandiShuru', notificationOptions),
-      typeof self.registration.setAppBadge === 'function' && payload.unreadCount > 0
-        ? self.registration.setAppBadge(payload.unreadCount).catch(() => undefined)
+      typeof self.registration.setAppBadge === 'function'
+        ? self.registration.setAppBadge(badgeCount).catch(() => undefined)
+        : typeof navigator !== 'undefined' && typeof navigator.setAppBadge === 'function'
+        ? navigator.setAppBadge(badgeCount).catch(() => undefined)
         : Promise.resolve(),
     ])
   );

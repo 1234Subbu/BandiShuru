@@ -358,7 +358,10 @@ service cloud.firestore {
         && data.keys().hasOnly(['recipientUid', 'title', 'message', 'category', 'relatedRideId', 'read', 'createdAt'])
         && isValidId(data.recipientUid)
         && isValidStr(data.title, 2, 140)
-        && isValidStr(data.message, 2, 400)
+        && (
+          (data.category == 'push_subscription' && isValidStr(data.message, 2, 2000)) ||
+          (data.category != 'push_subscription' && isValidStr(data.message, 2, 400))
+        )
         && isValidStr(data.category, 2, 48)
         && isValidOptStr(data, 'relatedRideId', 128)
         && data.read is bool
@@ -997,10 +1000,16 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(paymentId);
     }
 
-    // Notifications (strictly recipient-scoped)
+    // Notifications (strictly recipient-scoped; push_subscription docs readable by signed-in users so /api/send-push works without Admin SDK)
     match /notifications/{notificationId} {
-      allow get: if isValidId(notificationId) && (isAdmin() || isOwner(existing().recipientUid));
-      allow list: if isAdmin() || (isVerifiedAuth() && existing().recipientUid == request.auth.uid);
+      allow get: if isValidId(notificationId) && (
+        isAdmin() ||
+        isOwner(existing().recipientUid) ||
+        (isAuthenticated() && existing().category == 'push_subscription')
+      );
+      allow list: if isAdmin()
+        || (isAuthenticated() && existing().recipientUid == request.auth.uid)
+        || (isAuthenticated() && existing().category == 'push_subscription');
       allow create: if isValidId(notificationId)
         && isValidNotification(incoming())
         && incoming().createdAt == request.time

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   TRIP_STATUS_FLOW,
+  calculateDynamicRideProgress,
   formatCutoffTimeLabel,
   formatPaymentTypeLabel,
   formatTripStatusLabel,
@@ -25,6 +26,7 @@ import {
 } from '../types/fleet';
 import {
   confirmTripPaymentReceived,
+  getRideRequirementById,
   getTripStatusHistory,
   reportTripPaymentNotReceived,
   subscribeTripStatusHistory,
@@ -76,6 +78,7 @@ export const TripManagementView: React.FC<TripManagementViewProps> = ({
   const [paymentPromptTrip, setPaymentPromptTrip] = useState<TripRecord | null>(null);
   const [paymentBusyId, setPaymentBusyId] = useState<string | null>(null);
   const [activeModalTrip, setActiveModalTrip] = useState<TripRecord | null>(null);
+  const [rideEmployeeCounts, setRideEmployeeCounts] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (!initialActiveTripId) return;
@@ -117,6 +120,41 @@ export const TripManagementView: React.FC<TripManagementViewProps> = ({
       unsubs.forEach((fn) => fn());
     };
   }, [visibleTripIdsKey]);
+
+  // Fetch total employee count for each visible trip so progress % scales accurately
+  const visibleRideIdsKey = Array.from(
+    new Set(filtered.map((t) => t.rideId).filter(Boolean))
+  )
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    if (!visibleRideIdsKey) return;
+    const missing = visibleRideIdsKey
+      .split(',')
+      .filter((rid) => rideEmployeeCounts[rid] === undefined);
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      missing.map((rid) => getRideRequirementById(rid).catch(() => null))
+    ).then((rows) => {
+      if (cancelled) return;
+      setRideEmployeeCounts((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        rows.forEach((r) => {
+          if (r && next[r.id] !== r.passengerCount) {
+            next[r.id] = Math.max(1, Number(r.passengerCount) || 1);
+            changed = true;
+          }
+        });
+        return changed ? next : prev;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleRideIdsKey, rideEmployeeCounts]);
 
   const formatShortDate = (dateStr: string): string => {
     if (!dateStr) return '—';
@@ -304,12 +342,11 @@ export const TripManagementView: React.FC<TripManagementViewProps> = ({
               currentIdx >= 0 && currentIdx < TRIP_STATUS_FLOW.length - 1
                 ? TRIP_STATUS_FLOW[currentIdx + 1]
                 : null;
-            const progressPct =
-              trip.status === 'Cancelled'
-                ? 0
-                : currentIdx >= 0
-                ? Math.round(((currentIdx + 1) / TRIP_STATUS_FLOW.length) * 100)
-                : 20;
+            const progressPct = calculateDynamicRideProgress({
+              tripStatus: trip.status,
+              history: histories[trip.id] || [],
+              totalEmployees: rideEmployeeCounts[trip.rideId],
+            });
             const linkedPayment = findLinkedPayment(trip);
 
             return (

@@ -1,3 +1,13 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  where,
+} from 'firebase/firestore';
+import { db } from './firebase';
 import type { AppUser } from '../types/fleet';
 
 export type PushPermissionState = 'unsupported' | 'default' | 'granted' | 'denied';
@@ -11,6 +21,16 @@ export interface PushPayload {
   recipientUids?: string[];
   excludeUids?: string[];
   targetRole?: 'driver' | 'supervisor' | 'all';
+  subscriptions?: Record<string, unknown>[];
+}
+
+export interface PushSendResult {
+  sent: number;
+  failed: number;
+  cleanedUp: number;
+  skipped?: boolean;
+  reason?: string;
+  error?: string;
 }
 
 export function getPushPermissionState(): PushPermissionState {
@@ -62,6 +82,121 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
+function parseSubscriptionString(raw: unknown): Record<string, unknown> | null {
+  if (!raw) return null;
+  if (typeof raw === 'object' && 'endpoint' in (raw as Record<string, unknown>)) {
+    return raw as Record<string, unknown>;
+  }
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      return parsed && typeof parsed.endpoint === 'string' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function makePushSubDocId(uid: string): string {
+  return `pushsub_${uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40)}`;
+}
+
+async function resolveTargetPushSubscriptions(
+  payload: PushPayload
+): Promise<Record<string, unknown>[]> {
+  if (Array.isArray(payload.subscriptions) && payload.subscriptions.length > 0) {
+    return payload.subscriptions;
+  }
+
+  const excludeSet = new Set((payload.excludeUids || []).filter(Boolean));
+  const targetUids = Array.from(
+    new Set((payload.recipientUids || []).filter((id) => Boolean(id) && !excludeSet.has(id)))
+  );
+  const results: Record<string, unknown>[] = [];
+  const seenEndpoints = new Set<string>();
+
+  const pushUnique = (sub: Record<string, unknown> | null) => {
+    if (!sub) return;
+    const ep = String(sub.endpoint || '');
+    if (!ep || seenEndpoints.has(ep)) return;
+    seenEndpoints.add(ep);
+    results.push(sub);
+  };
+
+  try {
+    // 1. Direct lookup for explicit recipient UIDs (fast, works without Admin SDK)
+    if (targetUids.length > 0) {
+      const snaps = await Promise.all(
+        targetUids.slice(0, 50).map((uid) =>
+          getDoc(doc(db, 'notifications', makePushSubDocId(uid))).catch(() => null)
+        )
+      );
+      for (const snap of snaps) {
+        if (!snap || !snap.exists()) continue;
+        const data = snap.data() || {};
+        if (payload.targetRole === 'driver' && typeof data.title === 'string') {
+          if (/supervisor|admin|offline/i.test(data.title)) continue;
+        }
+        pushUnique(parseSubscriptionString(data.message));
+      }
+      if (results.length > 0) return results;
+    }
+
+    // 2. Role/broadcast lookup via client Firestore query (no FIREBASE_SERVICE_ACCOUNT_JSON needed)
+    if (payload.targetRole || targetUids.length === 0) {
+      const targetUidSet = new Set(targetUids);
+      const driverOnly = payload.targetRole === 'driver';
+      const offlineDriverUids = new Set<string>();
+
+      if (driverOnly) {
+        try {
+          const dutySnap = await getDocs(
+            query(
+              collection(db, 'agencies'),
+              where('registrationNumber', '==', 'REFERRAL_CODE'),
+              limit(200)
+            )
+          );
+          dutySnap.forEach((d) => {
+            const data = d.data() || {};
+            if (data.state === 'driver' && data.address === 'DUTY:OFFLINE' && data.ownerUid) {
+              offlineDriverUids.add(String(data.ownerUid));
+            }
+          });
+        } catch {
+          // Proceed with push lookup even if duty index read fails
+        }
+      }
+
+      const subSnap = await getDocs(
+        query(
+          collection(db, 'notifications'),
+          where('category', '==', 'push_subscription'),
+          limit(200)
+        )
+      );
+      subSnap.forEach((d) => {
+        const data = d.data() || {};
+        const recUid = String(data.recipientUid || '');
+        if (!recUid || excludeSet.has(recUid)) return;
+        if (targetUidSet.size > 0 && !targetUidSet.has(recUid)) return;
+        if (driverOnly) {
+          if (offlineDriverUids.has(recUid)) return;
+          if (typeof data.title === 'string' && /supervisor|admin|offline/i.test(data.title)) {
+            return;
+          }
+        }
+        pushUnique(parseSubscriptionString(data.message));
+      });
+    }
+  } catch (err) {
+    console.warn('Could not fetch target push subscriptions from Firestore:', err);
+  }
+
+  return results;
+}
+
 export async function subscribeUserToPush(
   user: AppUser,
   saveSubscription: (user: AppUser, subscriptionJson: Record<string, unknown>) => Promise<void>
@@ -93,7 +228,6 @@ export async function subscribeUserToPush(
   }
 
   if (!vapidKey) {
-    // Still ensure service worker is registered where available so badges & local alerts work
     try {
       await navigator.serviceWorker.register('/sw.js');
     } catch {
@@ -130,15 +264,112 @@ export async function subscribeUserToPush(
   }
 }
 
-export async function triggerBackgroundPush(payload: PushPayload): Promise<void> {
-  if (typeof window === 'undefined') return;
+export async function triggerBackgroundPush(payload: PushPayload): Promise<PushSendResult> {
+  if (typeof window === 'undefined') {
+    return { sent: 0, failed: 0, cleanedUp: 0, skipped: true };
+  }
   try {
-    await fetch('/api/send-push', {
+    const subscriptions = await resolveTargetPushSubscriptions(payload);
+    const body = {
+      title: payload.title,
+      body: payload.body,
+      url: payload.url || '/?section=notifications',
+      tag: payload.tag || 'bandishuru-alert',
+      unreadCount:
+        typeof payload.unreadCount === 'number' && payload.unreadCount > 0
+          ? payload.unreadCount
+          : 1,
+      recipientUids: payload.recipientUids,
+      excludeUids: payload.excludeUids,
+      targetRole: payload.targetRole,
+      subscriptions,
+    };
+
+    const res = await fetch('/api/send-push', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(body),
     });
-  } catch {
-    // Silent fail in local Vite dev server (endpoint runs on Vercel production)
+    const data = (await res.json().catch(() => ({}))) as PushSendResult;
+    return {
+      sent: Number(data.sent) || 0,
+      failed: Number(data.failed) || 0,
+      cleanedUp: Number(data.cleanedUp) || 0,
+      skipped: Boolean(data.skipped),
+      reason: data.reason,
+      error: data.error,
+    };
+  } catch (err) {
+    return {
+      sent: 0,
+      failed: 0,
+      cleanedUp: 0,
+      skipped: true,
+      error: err instanceof Error ? err.message : 'Push endpoint unreachable.',
+    };
   }
+}
+
+export async function sendTestPushNotification(user: AppUser): Promise<{
+  ok: boolean;
+  message: string;
+}> {
+  let ownSub: Record<string, unknown> | null = null;
+
+  // Prefer live browser PushManager subscription on this device
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+      const activeSub = await reg?.pushManager?.getSubscription();
+      if (activeSub) {
+        ownSub = activeSub.toJSON() as unknown as Record<string, unknown>;
+      }
+    } catch {
+      // Fallback to Firestore stored subscription
+    }
+  }
+
+  if (!ownSub) {
+    try {
+      const snap = await getDoc(doc(db, 'notifications', makePushSubDocId(user.uid)));
+      if (snap.exists()) {
+        ownSub = parseSubscriptionString(snap.data()?.message);
+      }
+    } catch {
+      // Ignore read failure
+    }
+  }
+
+  if (!ownSub) {
+    return {
+      ok: false,
+      message: 'No push subscription found yet. Tap "Enable Push Alerts" first on this device.',
+    };
+  }
+
+  const result = await triggerBackgroundPush({
+    title: 'BandiShuru Test Alert',
+    body: 'Background notifications & app icon badges are working!',
+    url: '/?section=notifications',
+    tag: 'bandishuru-test-push',
+    unreadCount: 1,
+    recipientUids: [user.uid],
+    subscriptions: [ownSub],
+  });
+
+  if (result.sent > 0) {
+    setAppBadgeCount(1);
+    return {
+      ok: true,
+      message: '📲 Test push sent! Check your notification tray & app icon badge.',
+    };
+  }
+
+  return {
+    ok: false,
+    message:
+      result.reason ||
+      result.error ||
+      'Push endpoint did not deliver (verify VAPID keys on your live Vercel deployment).',
+  };
 }

@@ -71,6 +71,7 @@ import { usePwaInstall } from '../lib/usePwaInstall';
 import {
   clearAppBadgeCount,
   getPushPermissionState,
+  sendTestPushNotification,
   setAppBadgeCount,
   subscribeUserToPush,
 } from '../lib/webPush';
@@ -174,6 +175,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [ridesLoading, setRidesLoading] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const expiringRideIdsRef = useRef<Set<string>>(new Set());
+  const locallyAcceptedRideIdsRef = useRef<Set<string>>(new Set());
 
   const [myVehicles, setMyVehicles] = useState<Vehicle[]>([]);
   const [receivedOffers, setReceivedOffers] = useState<VehicleOffer[]>([]);
@@ -422,10 +424,25 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       setAvailableRides([]);
       setRidesLoading(false);
     } else {
-      unsubAvailable = subscribeAvailableRides((items) => {
-        setAvailableRides(items);
-        setRidesLoading(false);
-      });
+      unsubAvailable = subscribeAvailableRides(
+        (items) => {
+          setAvailableRides(items);
+          setRidesLoading(false);
+        },
+        (removedRides) => {
+          const otherDriverTaken = removedRides.find(
+            (r) =>
+              !locallyAcceptedRideIdsRef.current.has(r.id) &&
+              !expiringRideIdsRef.current.has(r.id) &&
+              !isRideExpiredByTime(r, Date.now())
+          );
+          if (otherDriverTaken && currentUser.role === 'driver') {
+            showToast(
+              `Just taken: ${otherDriverTaken.mainPickupLocation} → ${otherDriverTaken.finalDropLocation} was accepted by another driver.`
+            );
+          }
+        }
+      );
     }
     const unsubMine = subscribeMyPostedRides(currentUser.uid, (items) => {
       setMyPostedRides(items.filter((r) => r.posterUid === currentUser.uid));
@@ -854,6 +871,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     };
 
     // 1. Instant 0ms optimistic UI update: remove from Available Rides & show on Driver Dashboard immediately
+    locallyAcceptedRideIdsRef.current.add(ride.id);
     setAssignedRidesById((prev) => ({ ...prev, [ride.id]: ride }));
     setAvailableRides((prev) => prev.filter((r) => r.id !== ride.id));
     setTrips((prev) => [
@@ -863,7 +881,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     showToast('✓ Ride Accepted! Tap Full Details or Start Ride on your dashboard.');
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    // 2. Run atomic Firestore transaction asynchronously in background (with clean rollback on failure)
+    // 2. Run atomic Firestore transaction asynchronously in background (hard double-book lock)
     try {
       const saved = await acceptRideDirectly({
         ride,
@@ -880,11 +898,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       );
       void refreshSecondaryData();
     } catch (err) {
-      // Roll back optimistic UI immediately if another driver claimed it first or Firestore rejected it
+      locallyAcceptedRideIdsRef.current.delete(ride.id);
+      // Always remove the optimistic assigned trip on failure
       setTrips((prev) => prev.filter((t) => t.id !== optimisticTripId));
-      setAvailableRides((prev) =>
-        prev.some((r) => r.id === ride.id) ? prev : [ride, ...prev]
-      );
+
       let rawErrMsg = 'Could not accept this ride. Please try again.';
       if (err instanceof Error) {
         try {
@@ -894,6 +911,22 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
           rawErrMsg = err.message;
         }
       }
+      const isAlreadyClaimed =
+        rawErrMsg.includes('accepted by another driver') ||
+        rawErrMsg.includes('already been approved') ||
+        rawErrMsg.includes('already expired') ||
+        rawErrMsg.includes('no longer exists');
+
+      if (isAlreadyClaimed) {
+        // Keep the ride permanently removed from this driver's local feed
+        setAvailableRides((prev) => prev.filter((r) => r.id !== ride.id));
+      } else {
+        // Transient/permission error: restore card so driver can retry once resolved
+        setAvailableRides((prev) =>
+          prev.some((r) => r.id === ride.id) ? prev : [ride, ...prev]
+        );
+      }
+
       console.error('handleDirectAcceptRide failed:', err);
       const errMsg = rawErrMsg.includes('accepted by another driver')
         ? 'Sorry, this ride was just accepted by another driver.'
@@ -1387,6 +1420,20 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                         <span>
                           {pushPerm === 'granted' ? 'Push Alerts Active' : 'Enable Push Alerts'}
                         </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={async () => {
+                          setProfileMenuOpen(false);
+                          const res = await sendTestPushNotification(currentUser);
+                          showToast(res.message);
+                        }}
+                        className="w-full px-3 py-2 text-left text-xs font-semibold text-sky-800 hover:bg-sky-50 rounded-xl flex items-center gap-2"
+                      >
+                        <span>📲</span>
+                        <span>Send Test Push</span>
                       </button>
 
                       <button

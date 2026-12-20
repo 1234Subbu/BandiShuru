@@ -198,6 +198,87 @@ export function isRideExpiredByTime(ride: RideRequirement, nowMs = Date.now()): 
   const { cutoffMs } = getRideExpirationCutoff(ride);
   return cutoffMs !== null && nowMs >= cutoffMs;
 }
+
+/**
+ * Dynamic employee-based ride progress percentage shared across Supervisor Dashboard
+ * Active Rides cards and Track Ride / Active Ride modals:
+ * - Cancelled: 0%
+ * - Trip Completed / completed: 100%
+ * - Before Start (Pending): 0% (5% when Driver Assigned / Accepted / Trip Confirmed)
+ * - In Progress with 0 employees picked yet: strictly 10%
+ * - 1 Employee picked (1/1): 60%
+ * - 2+ Employees picked: Math.round(10 + (completed / total) * 85) capped at 95%
+ */
+export function calculateDynamicRideProgress(input: {
+  tripStatus?: string;
+  history?: TripStatusHistoryEntry[];
+  totalEmployees?: number;
+  completedEmployees?: number;
+}): number {
+  const status = String(input.tripStatus || '');
+  const history = input.history || [];
+
+  if (status === 'Cancelled' || status === 'cancelled') return 0;
+  if (status === 'Trip Completed' || status === 'completed') return 100;
+
+  let completed = typeof input.completedEmployees === 'number' ? input.completedEmployees : 0;
+  if (typeof input.completedEmployees !== 'number') {
+    const pickedKeys = new Set<string>();
+    for (const entry of history) {
+      if (
+        (entry.status === 'Employee Picked' || entry.status === 'Passenger Picked') &&
+        entry.note
+      ) {
+        const paxTag = entry.note.match(/\[pax:(.+?)\]/);
+        const seqMatch = entry.note.match(/(?:Employee|Passenger)\s*#(\d+)/i);
+        if (paxTag?.[1]) pickedKeys.add(paxTag[1]);
+        else if (seqMatch?.[1]) pickedKeys.add(`seq:${seqMatch[1]}`);
+        else pickedKeys.add(entry.note);
+      }
+    }
+    completed = pickedKeys.size;
+  }
+
+  const total = Math.max(0, Number(input.totalEmployees) || 0);
+  const started =
+    status === 'Trip Started' ||
+    status === 'Passengers Picked Up' ||
+    status === 'in_progress' ||
+    completed > 0 ||
+    history.some(
+      (h) =>
+        h.status === 'Trip Started' ||
+        h.status === 'Passengers Picked Up' ||
+        h.status === 'Employee Picked' ||
+        h.status === 'Passenger Picked'
+    );
+
+  if (!started) {
+    if (
+      status === 'Driver Assigned' ||
+      status === 'Vehicle Assigned' ||
+      status === 'Trip Confirmed' ||
+      status === 'Driver Reached Pickup' ||
+      status === 'assigned' ||
+      status === 'accepted' ||
+      status === 'approved'
+    ) {
+      return 5;
+    }
+    return 0;
+  }
+
+  if (completed <= 0 || total <= 0) {
+    return 10;
+  }
+
+  const clampedCompleted = Math.min(completed, total);
+  if (total === 1) {
+    return clampedCompleted >= 1 ? 60 : 10;
+  }
+
+  return Math.min(95, Math.round(10 + (clampedCompleted / total) * 85));
+}
 export type PaymentStatus = 'Pending' | 'Partially Paid' | 'Paid' | 'Disputed';
 
 export type RideRequirementStatus =
