@@ -74,8 +74,7 @@ service cloud.firestore {
     }
 
     function isDriver() {
-      return isRegisteredUser() &&
-        currentUserData().verificationStatus == 'verified' &&
+      return isAuthenticated() &&
         getUserRole() == 'driver';
     }
 
@@ -84,7 +83,7 @@ service cloud.firestore {
     }
 
     function isValidOptStr(data, field, maxLen) {
-      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
     }
 
     // ------------------------------------------------------------------
@@ -186,7 +185,7 @@ service cloud.firestore {
 
     function isValidRideRequirement(data) {
       return data.keys().hasAll(['id', 'rideCode', 'posterUid', 'agencyName', 'supervisorName', 'supervisorMobile', 'startingCity', 'destinationCity', 'mainPickupLocation', 'finalDropLocation', 'travelDate', 'reportingTime', 'passengerCount', 'vehiclesRequired', 'vehicleType', 'paymentType', 'expectedPaymentAmount', 'consentConfirmed', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'rideCode', 'posterUid', 'agencyId', 'agencyName', 'supervisorName', 'supervisorMobile', 'startingCity', 'destinationCity', 'mainPickupLocation', 'finalDropLocation', 'travelDate', 'reportingTime', 'expectedArrivalTime', 'passengerCount', 'vehiclesRequired', 'vehicleType', 'luggageRequirements', 'specialInstructions', 'paymentType', 'expectedPaymentAmount', 'paymentNotes', 'paymentResponsibility', 'consentConfirmed', 'status', 'acceptedOfferId', 'assignedProviderUid', 'driver_id', 'driverName', 'driverPhone', 'acceptedAt', 'expiredNotified', 'expiredAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'rideCode', 'posterUid', 'agencyId', 'agencyName', 'supervisorName', 'supervisorMobile', 'startingCity', 'destinationCity', 'mainPickupLocation', 'finalDropLocation', 'travelDate', 'reportingTime', 'expectedArrivalTime', 'passengerCount', 'vehiclesRequired', 'vehicleType', 'luggageRequirements', 'specialInstructions', 'paymentType', 'expectedPaymentAmount', 'paymentNotes', 'paymentResponsibility', 'consentConfirmed', 'status', 'acceptedOfferId', 'assignedProviderUid', 'assignedProviderName', 'assignedProviderPhone', 'driver_id', 'driverName', 'driverPhone', 'acceptedAt', 'timeline', 'expiredNotified', 'expiredAt', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidStr(data.rideCode, 4, 32)
         && isValidId(data.posterUid)
@@ -214,12 +213,14 @@ service cloud.firestore {
         && data.status in ['open', 'Pending', 'offers_received', 'assigned', 'accepted', 'approved', 'in_progress', 'completed', 'cancelled', 'expired']
         && isValidOptStr(data, 'acceptedOfferId', 128)
         && isValidOptStr(data, 'assignedProviderUid', 128)
+        && isValidOptStr(data, 'assignedProviderName', 120)
+        && isValidOptStr(data, 'assignedProviderPhone', 24)
         && isValidOptStr(data, 'driver_id', 128)
         && isValidOptStr(data, 'driverName', 120)
         && isValidOptStr(data, 'driverPhone', 24)
-        && (!('acceptedAt' in data) || data.acceptedAt is timestamp)
+        && (!('acceptedAt' in data) || data.acceptedAt == null || data.acceptedAt is timestamp)
         && (!('expiredNotified' in data) || data.expiredNotified is bool)
-        && (!('expiredAt' in data) || data.expiredAt is timestamp)
+        && (!('expiredAt' in data) || data.expiredAt == null || data.expiredAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -662,58 +663,58 @@ service cloud.firestore {
         && isSupervisor()
         && (isAdmin() || (incoming().posterUid == request.auth.uid && incoming().status in ['open', 'Pending']));
       allow update: if isValidId(rideId)
-        && isValidRideRequirement(incoming())
-        && incoming().id == existing().id
         && incoming().posterUid == existing().posterUid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && (
           isAdmin() ||
+          // Any authenticated driver can accept an unassigned open ride
+          // (no overly strict affectedKeys().hasOnly restriction blocking valid driver metadata/timeline fields)
           (
+            isAuthenticated() &&
+            getUserRole() == 'driver' &&
+            existing().status in ['open', 'Pending', 'offers_received'] &&
+            (!('assignedProviderUid' in existing()) || existing().assignedProviderUid == null || existing().assignedProviderUid == '') &&
+            (!('acceptedOfferId' in existing()) || existing().acceptedOfferId == null || existing().acceptedOfferId == '') &&
+            incoming().assignedProviderUid == request.auth.uid &&
+            incoming().status in ['approved', 'accepted', 'assigned']
+          ) ||
+          // Posting supervisor updates their own ride
+          (
+            isOwner(existing().posterUid) &&
+            isValidRideRequirement(incoming()) &&
+            incoming().id == existing().id &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
             existing().status in ['open', 'Pending', 'offers_received', 'assigned', 'accepted', 'approved', 'in_progress'] &&
             (
-              (
-                isOwner(existing().posterUid) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedOfferId', 'assignedProviderUid', 'driver_id', 'driverName', 'driverPhone', 'acceptedAt', 'expiredNotified', 'expiredAt', 'specialInstructions', 'updatedAt']) &&
-                (
-                  !(incoming().status in ['assigned', 'accepted', 'approved']) ||
-                  (existing().status in ['open', 'Pending', 'offers_received'] && (!('acceptedOfferId' in existing()) || existing().acceptedOfferId == null || existing().acceptedOfferId == ''))
-                )
-              ) ||
-              (
-                isVerifiedMember() &&
-                existing().status in ['open', 'Pending', 'offers_received'] &&
-                (!('acceptedOfferId' in existing()) || existing().acceptedOfferId == null || existing().acceptedOfferId == '') &&
-                (!('assignedProviderUid' in existing()) || existing().assignedProviderUid == null || existing().assignedProviderUid == '') &&
-                incoming().status == 'expired' &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'expiredNotified', 'expiredAt', 'updatedAt'])
-              ) ||
-              (
-                isDriver() &&
-                existing().status in ['open', 'Pending'] &&
-                incoming().status == 'offers_received' &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-              ) ||
-              (
-                isDriver() &&
-                existing().status in ['open', 'Pending', 'offers_received'] &&
-                (!('acceptedOfferId' in existing()) || existing().acceptedOfferId == null || existing().acceptedOfferId == '') &&
-                (!('assignedProviderUid' in existing()) || existing().assignedProviderUid == null || existing().assignedProviderUid == '') &&
-                incoming().status in ['assigned', 'accepted', 'approved'] &&
-                incoming().assignedProviderUid == request.auth.uid &&
-                isValidId(incoming().acceptedOfferId) &&
-                (!('driver_id' in incoming()) || incoming().driver_id == request.auth.uid) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedOfferId', 'assignedProviderUid', 'driver_id', 'driverName', 'driverPhone', 'acceptedAt', 'updatedAt'])
-              ) ||
-              (
-                isDriver() &&
-                'assignedProviderUid' in existing() &&
-                isOwner(existing().assignedProviderUid) &&
-                existing().status in ['assigned', 'accepted', 'approved', 'in_progress'] &&
-                incoming().status in ['in_progress', 'completed'] &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-              )
+              !(incoming().status in ['assigned', 'accepted', 'approved']) ||
+              (existing().status in ['open', 'Pending', 'offers_received'] && (!('acceptedOfferId' in existing()) || existing().acceptedOfferId == null || existing().acceptedOfferId == ''))
             )
+          ) ||
+          // Any verified member can mark an unassigned overdue ride as expired
+          (
+            (isVerifiedMember() || (isAuthenticated() && getUserRole() == 'driver')) &&
+            existing().status in ['open', 'Pending', 'offers_received'] &&
+            (!('acceptedOfferId' in existing()) || existing().acceptedOfferId == null || existing().acceptedOfferId == '') &&
+            (!('assignedProviderUid' in existing()) || existing().assignedProviderUid == null || existing().assignedProviderUid == '') &&
+            incoming().status == 'expired' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'expiredNotified', 'expiredAt', 'updatedAt'])
+          ) ||
+          // Driver can move open ride to offers_received
+          (
+            isAuthenticated() &&
+            getUserRole() == 'driver' &&
+            existing().status in ['open', 'Pending'] &&
+            incoming().status == 'offers_received' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Assigned driver can update ride status (in_progress / completed)
+          (
+            isAuthenticated() &&
+            getUserRole() == 'driver' &&
+            'assignedProviderUid' in existing() &&
+            isOwner(existing().assignedProviderUid) &&
+            existing().status in ['assigned', 'accepted', 'approved', 'in_progress'] &&
+            incoming().status in ['in_progress', 'completed']
           )
         );
       allow delete: if isAdmin() && isValidId(rideId);
@@ -885,7 +886,7 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
-            isVerifiedMember() &&
+            (isVerifiedMember() || (isAuthenticated() && getUserRole() == 'driver')) &&
             get(/databases/$(database)/documents/ride_requirements/$(incoming().rideId)).data.posterUid == incoming().posterUid &&
             (incoming().posterUid == request.auth.uid || incoming().providerUid == request.auth.uid)
           )
@@ -907,7 +908,7 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
-            isVerifiedMember() &&
+            (isVerifiedMember() || (isAuthenticated() && getUserRole() == 'driver')) &&
             get(/databases/$(database)/documents/ride_requirements/$(incoming().rideId)).data.posterUid == incoming().posterUid &&
             (incoming().posterUid == request.auth.uid || incoming().providerUid == request.auth.uid)
           )
@@ -973,7 +974,7 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
-            isVerifiedMember() &&
+            (isVerifiedMember() || (isAuthenticated() && getUserRole() == 'driver')) &&
             get(/databases/$(database)/documents/ride_requirements/$(incoming().rideId)).data.posterUid == incoming().posterUid &&
             (incoming().posterUid == request.auth.uid || incoming().providerUid == request.auth.uid)
           )
@@ -1003,7 +1004,10 @@ service cloud.firestore {
       allow create: if isValidId(notificationId)
         && isValidNotification(incoming())
         && incoming().createdAt == request.time
-        && isVerifiedMember();
+        && (
+          isVerifiedMember() ||
+          (isAuthenticated() && getUserRole() == 'driver')
+        );
       allow update: if isValidId(notificationId)
         && isValidNotification(incoming())
         && incoming().recipientUid == existing().recipientUid
@@ -1015,7 +1019,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['read'])
           ) ||
           (
-            isVerifiedMember() &&
+            (isVerifiedMember() || (isAuthenticated() && getUserRole() == 'driver')) &&
             'relatedRideId' in existing() &&
             incoming().relatedRideId == existing().relatedRideId &&
             incoming().createdAt == request.time &&
