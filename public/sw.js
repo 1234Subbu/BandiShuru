@@ -1,5 +1,5 @@
-const CACHE_NAME = 'bandishuru-shell-v3';
-const SHELL_ASSETS = ['/', '/index.html', '/manifest.json', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE_NAME = 'bandishuru-shell-v4';
+const SHELL_ASSETS = ['/', '/index.html', '/manifest.json', '/icon-192.png', '/icon-512.png', '/badge-96.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -77,8 +77,8 @@ self.addEventListener('push', (event) => {
 
   const notificationOptions = {
     body: payload.body,
-    icon: '/icons/icon-192.png',
-    badge: '/icons/icon-192.png',
+    icon: '/icon-192.png',
+    badge: '/badge-96.png',
     tag: payload.tag || 'bandishuru-alert',
     renotify: true,
     vibrate: [200, 100, 200],
