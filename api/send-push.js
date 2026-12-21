@@ -1,4 +1,6 @@
-import webpush from 'web-push';
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+const webpush = require('web-push');
 
 const DEFAULT_DATABASE_ID = 'ai-studio-e8708cfa-2e08-44d9-8b7c-10f38e9732d5';
 
