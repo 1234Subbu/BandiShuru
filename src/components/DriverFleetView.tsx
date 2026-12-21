@@ -209,7 +209,7 @@ export const DriverFleetView: React.FC<DriverFleetViewProps> = ({
       <div className="max-w-3xl space-y-3">
         <div>
           <h1 className="text-xl font-bold text-[#0F172A]">
-            {currentUser.role === 'driver' ? 'My Driver Profile' : 'Supervisor & Agency Profile'}
+            {currentUser.role === 'driver' ? 'My Driver Profile' : 'Supervisor & Company Profile'}
           </h1>
         </div>
 
@@ -293,7 +293,7 @@ export const DriverFleetView: React.FC<DriverFleetViewProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[11px] font-medium text-slate-700 mb-0.5">
-                    Agency Name
+                    Company Name
                   </label>
                   <input
                     type="text"
@@ -301,6 +301,7 @@ export const DriverFleetView: React.FC<DriverFleetViewProps> = ({
                     onChange={(e) =>
                       setProfileForm({ ...profileForm, agencyName: e.target.value })
                     }
+                    placeholder="Enter your Company Name"
                     className="w-full min-h-[34px] px-2.5 py-1 text-xs sm:text-sm input-field"
                   />
                 </div>
@@ -360,37 +361,47 @@ export const DriverFleetView: React.FC<DriverFleetViewProps> = ({
               </div>
             )}
 
-            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs">
-                <p className="font-semibold text-[#0F172A]">🔔 Background Push Alerts</p>
-                <p className="text-[11px] text-slate-500">
-                  {getPushPermissionState() === 'granted'
-                    ? 'Notifications enabled on this device.'
-                    : 'Get lock-screen ride alerts with sound.'}
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs">
+                  <p className="font-semibold text-[#0F172A]">🔔 Background Push Alerts</p>
+                  <p className="text-[11px] text-slate-500">
+                    {getPushPermissionState() === 'granted'
+                      ? 'Notifications enabled on this device.'
+                      : 'Get lock-screen ride alerts with sound.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await subscribeUserToPush(currentUser, savePushSubscription);
+                      setBanner(res.message);
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold text-[#0284C7] bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
+                  >
+                    {getPushPermissionState() === 'granted'
+                      ? '🔔 Push Alerts Active · Re-sync'
+                      : '🔔 Enable Push Alerts'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await sendTestPushNotification(currentUser);
+                      setBanner(res.message);
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 whitespace-nowrap"
+                  >
+                    📲 Send Test Push
+                  </button>
+                </div>
+              </div>
+              {getPushPermissionState() !== 'granted' && (
+                <p className="text-[11px] leading-snug text-slate-600">
+                  For lock-screen alerts, install BandiShuru to your Home Screen first, then tap{' '}
+                  <strong>Enable Push Alerts</strong>.
                 </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await subscribeUserToPush(currentUser, savePushSubscription);
-                    setBanner(res.message);
-                  }}
-                  className="px-3 py-1.5 text-xs font-semibold text-[#0284C7] bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
-                >
-                  {getPushPermissionState() === 'granted' ? 'Alerts Active' : 'Enable Push Alerts'}
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await sendTestPushNotification(currentUser);
-                    setBanner(res.message);
-                  }}
-                  className="px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 whitespace-nowrap"
-                >
-                  📲 Send Test Push
-                </button>
-              </div>
+              )}
             </div>
 
             <div className="pt-1">

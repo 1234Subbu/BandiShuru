@@ -1567,6 +1567,42 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   <span>📲 Install BandiShuru App</span>
                 </button>
               )}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setMobileMenuOpen(false);
+                    const res = await subscribeUserToPush(currentUser, savePushSubscription);
+                    setPushPerm(getPushPermissionState());
+                    showToast(res.message);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2 text-left text-sm font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 rounded-xl flex items-center justify-between gap-2"
+                >
+                  <span>
+                    {pushPerm === 'granted' ? '🔔 Push Alerts Active' : '🔔 Enable Push Alerts'}
+                  </span>
+                  {pushPerm === 'granted' && (
+                    <span className="text-[11px] font-bold text-emerald-700 underline">Re-sync</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setMobileMenuOpen(false);
+                    const res = await sendTestPushNotification(currentUser);
+                    showToast(res.message);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2 text-left text-sm font-semibold text-sky-800 bg-sky-50/70 border border-sky-200/80 rounded-xl flex items-center gap-2"
+                >
+                  <span>📲 Send Test Push</span>
+                </button>
+                {(!pwa.isInstalled || pushPerm === 'unsupported' || pushPerm === 'denied') && (
+                  <p className="px-2 text-[11px] leading-snug text-slate-600">
+                    For lock-screen alerts, install BandiShuru to your Home Screen first, then tap{' '}
+                    <strong>Enable Push Alerts</strong>.
+                  </p>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => {

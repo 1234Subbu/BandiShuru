@@ -310,7 +310,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleExportPaymentsCsv = () => {
     const headers = [
       'Ride',
-      'Agency',
+      'Company',
       'Provider',
       'Base Fare',
       'Escort Bonus',
@@ -759,7 +759,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                        <th className="py-2.5 px-3 font-semibold">Agency / Provider</th>
+                        <th className="py-2.5 px-3 font-semibold">Company / Provider</th>
                         <th className="py-2.5 px-3 font-semibold">Fare Breakdown</th>
                         <th className="py-2.5 px-3 font-semibold">Method</th>
                         <th className="py-2.5 px-3 font-semibold">Status</th>

@@ -146,7 +146,7 @@ export const PaymentRecordsView: React.FC<PaymentRecordsViewProps> = ({
             <table className="w-full text-left border-collapse text-xs sm:text-sm">
               <thead>
                 <tr className="bg-slate-50/90 border-b border-slate-200 text-[11px] sm:text-xs text-slate-600">
-                  <th className="py-2.5 px-3 font-semibold">Requesting Agency</th>
+                  <th className="py-2.5 px-3 font-semibold">Company Name</th>
                   <th className="py-2.5 px-3 font-semibold">Vehicle Provider</th>
                   <th className="py-2.5 px-3 font-semibold text-right">Agreed Amount</th>
                   <th className="py-2.5 px-3 font-semibold">Method &amp; Due</th>

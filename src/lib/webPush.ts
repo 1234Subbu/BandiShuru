@@ -31,6 +31,7 @@ export interface PushSendResult {
   skipped?: boolean;
   reason?: string;
   error?: string;
+  errorDetail?: string;
 }
 
 export function getPushPermissionState(): PushPermissionState {
@@ -243,17 +244,18 @@ export async function subscribeUserToPush(
   try {
     const registration = await navigator.serviceWorker.register('/sw.js');
     await navigator.serviceWorker.ready;
-    const existing = await registration.pushManager.getSubscription();
-    const sub =
-      existing ||
-      (await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidKey) as unknown as BufferSource,
-      }));
+    const oldSub = await registration.pushManager.getSubscription();
+    if (oldSub) {
+      await oldSub.unsubscribe().catch(() => undefined);
+    }
+    const sub = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(vapidKey.trim()) as unknown as BufferSource,
+    });
     await saveSubscription(user, sub.toJSON() as unknown as Record<string, unknown>);
     return {
       status: 'subscribed',
-      message: 'Push alerts enabled! You will receive lock-screen notifications.',
+      message: 'Push alerts enabled with a fresh subscription! You will receive lock-screen notifications.',
     };
   } catch (err) {
     console.warn('Push subscription failed:', err);
@@ -298,6 +300,7 @@ export async function triggerBackgroundPush(payload: PushPayload): Promise<PushS
       skipped: Boolean(data.skipped),
       reason: data.reason,
       error: data.error,
+      errorDetail: data.errorDetail,
     };
   } catch (err) {
     return {
@@ -368,6 +371,7 @@ export async function sendTestPushNotification(user: AppUser): Promise<{
   return {
     ok: false,
     message:
+      result.errorDetail ||
       result.reason ||
       result.error ||
       'Push endpoint did not deliver (verify VAPID keys on your live Vercel deployment).',

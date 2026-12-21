@@ -313,7 +313,7 @@ export const ActiveRideModal: React.FC<ActiveRideModalProps> = ({
                     <div>
                       <dt className="text-[10px] font-medium text-slate-500 flex items-center gap-1">
                         <CarFront className="w-3 h-3 text-[#0284C7]" />
-                        Car &amp; Agency
+                        Car &amp; Company
                       </dt>
                       <dd className="font-semibold text-[#0F172A] truncate">
                         {rideDetails.vehicleType} · {rideDetails.agencyName}

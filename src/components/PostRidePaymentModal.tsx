@@ -134,7 +134,7 @@ export const PostRidePaymentModal: React.FC<PostRidePaymentModalProps> = ({
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5 text-xs">
                 <p className="font-bold text-sm text-[#0F172A]">{trip.routeSummary}</p>
                 <p className="text-slate-600">
-                  Agency: {trip.agencyName || 'Requesting Agency'}
+                  Company: {trip.agencyName || 'Company'}
                 </p>
                 {agreedAmount !== null && (
                   <p className="font-mono-num font-bold text-[#0284C7] text-sm pt-1 flex items-center gap-1">
@@ -155,7 +155,7 @@ export const PostRidePaymentModal: React.FC<PostRidePaymentModalProps> = ({
                       <p className="text-xs text-amber-900 leading-relaxed">
                         This ride is scheduled as <strong>Later payment</strong>. Please remember
                         to collect your fare from{' '}
-                        <strong>{trip.agencyName || 'the requesting agency'}</strong> as agreed.
+                        <strong>{trip.agencyName || 'the company'}</strong> as agreed.
                       </p>
                     </div>
                   </div>

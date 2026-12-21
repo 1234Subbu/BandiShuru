@@ -964,7 +964,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
                   type="text"
                   value={paymentResponsibility}
                   onChange={(e) => setPaymentResponsibility(e.target.value)}
-                  placeholder="Agency / Supervisor"
+                  placeholder="Company / Supervisor"
                   className="w-full min-h-[36px] px-2.5 py-1.5 text-xs sm:text-sm input-field"
                 />
               </div>

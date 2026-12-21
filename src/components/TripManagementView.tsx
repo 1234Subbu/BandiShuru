@@ -566,7 +566,7 @@ export const TripManagementView: React.FC<TripManagementViewProps> = ({
                             </p>
                             <p className="text-slate-500">
                               {linkedPayment?.status === 'Disputed'
-                                ? 'Once the agency settles the fare, click Payment Received to close this settlement.'
+                                ? 'Once the company settles the fare, click Payment Received to close this settlement.'
                                 : 'Select whether you received the payment to settle directly or notify the supervisor and admin.'}
                             </p>
                           </div>

@@ -50,9 +50,9 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
-  const publicKey = process.env.VAPID_PUBLIC_KEY;
-  const privateKey = process.env.VAPID_PRIVATE_KEY;
-  const subject = process.env.VAPID_SUBJECT || 'mailto:support@bandishuru.example';
+  const publicKey = process.env.VAPID_PUBLIC_KEY?.trim() || '';
+  const privateKey = process.env.VAPID_PRIVATE_KEY?.trim() || '';
+  const subject = process.env.VAPID_SUBJECT?.trim() || 'mailto:support@bandishuru.example';
 
   if (!publicKey || !privateKey) {
     return res.status(200).json({
@@ -64,7 +64,17 @@ export default async function handler(req, res) {
     });
   }
 
-  webpush.setVapidDetails(subject, publicKey, privateKey);
+  try {
+    webpush.setVapidDetails(subject, publicKey, privateKey);
+  } catch (err) {
+    return res.status(500).json({
+      sent: 0,
+      failed: 0,
+      cleanedUp: 0,
+      error: 'Invalid VAPID configuration on server.',
+      errorDetail: err?.message || String(err),
+    });
+  }
 
   const {
     userIds,
@@ -226,13 +236,22 @@ export default async function handler(req, res) {
   let failed = 0;
   let cleanedUp = 0;
   const expiredDocIds = [];
+  const errorDetails = [];
 
   results.forEach((result, idx) => {
     if (result.status === 'fulfilled') {
       sent += 1;
     } else {
       failed += 1;
-      const statusCode = result.reason?.statusCode;
+      const err = result.reason || {};
+      const statusCode = err.statusCode;
+      const detailBody =
+        typeof err.body === 'string' && err.body.trim()
+          ? err.body.trim()
+          : err.message || String(err);
+      errorDetails.push(
+        statusCode ? `HTTP ${statusCode}: ${detailBody}` : detailBody
+      );
       if ((statusCode === 410 || statusCode === 404) && uniqueTargets[idx]?.docId) {
         expiredDocIds.push(uniqueTargets[idx].docId);
       }
@@ -247,5 +266,10 @@ export default async function handler(req, res) {
     cleanedUp = deletions.filter((d) => d.status === 'fulfilled').length;
   }
 
-  return res.status(200).json({ sent, failed, cleanedUp });
+  return res.status(200).json({
+    sent,
+    failed,
+    cleanedUp,
+    ...(errorDetails.length > 0 ? { errorDetail: errorDetails.join(' | ') } : {}),
+  });
 }
