@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, type Variants } from 'motion/react';
 import {
   ArrowRight,
@@ -27,6 +27,8 @@ interface AvailableRidesViewProps {
   onAcceptRide?: (ride: RideRequirement) => Promise<void>;
   onAcceptError?: (message: string) => void;
   onRepeatRide?: (rideId: string) => void;
+  highlightRideId?: string | null;
+  onHighlightConsumed?: () => void;
 }
 
 const PAGE_SIZE = 12;
@@ -86,9 +88,12 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
   onAcceptRide,
   onAcceptError,
   onRepeatRide,
+  highlightRideId,
+  onHighlightConsumed,
 }) => {
   const [page, setPage] = useState(1);
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
+  const cardRefs = useRef<Record<string, HTMLElement | null>>({});
 
   const filteredRides = useMemo(() => {
     const nowMs = Date.now();
@@ -102,6 +107,31 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
       return tb - ta;
     });
   }, [rides, onlyMine, currentUid]);
+
+  // Auto-jump to the right page and smoothly scroll to a notification-targeted ride card
+  useEffect(() => {
+    if (!highlightRideId) return;
+    const idx = filteredRides.findIndex((r) => r.id === highlightRideId);
+    if (idx === -1) return;
+    const targetPage = Math.floor(idx / PAGE_SIZE) + 1;
+    if (page !== targetPage) {
+      setPage(targetPage);
+      return;
+    }
+    const scrollTimer = window.setTimeout(() => {
+      const el = cardRefs.current[highlightRideId];
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 120);
+    const clearTimer = window.setTimeout(() => {
+      onHighlightConsumed?.();
+    }, 5500);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [highlightRideId, filteredRides, page, onHighlightConsumed]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRides.length / PAGE_SIZE));
   const pagedRides = filteredRides.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -167,9 +197,13 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
               );
               const escortInfo = extractEscortInfo(ride.specialInstructions, ride.paymentNotes);
               const isExpired = isRideExpiredByTime(ride);
+              const isHighlighted = Boolean(highlightRideId && highlightRideId === ride.id);
               return (
                 <motion.article
                   key={ride.id}
+                  ref={(el) => {
+                    cardRefs.current[ride.id] = el;
+                  }}
                   layout="position"
                   custom={index}
                   variants={rideCardVariants}
@@ -181,7 +215,9 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
                     transition: { type: 'spring', stiffness: 380, damping: 28 },
                   }}
                   className={`group surface-card rounded-xl overflow-hidden flex flex-col justify-between transition-[border-color,box-shadow] duration-200 ${
-                    isExpired
+                    isHighlighted
+                      ? 'ring-2 ring-emerald-500 border-emerald-400 shadow-[0_14px_34px_-10px_rgba(16,185,129,0.38)]'
+                      : isExpired
                       ? 'border-red-300 bg-red-50/35 hover:border-red-400 hover:shadow-[0_14px_30px_-12px_rgba(220,38,38,0.18)]'
                       : 'hover:shadow-[0_14px_30px_-12px_rgba(2,132,199,0.22)] hover:border-sky-300/90'
                   }`}

@@ -51,6 +51,7 @@ import {
   withdrawVehicleOffer,
 } from '../services/fleetService';
 import { formatFirestoreTime } from '../lib/firebase';
+import { SlideToAcceptButton } from './SlideToAcceptButton';
 
 interface RideDetailsViewProps {
   ride: RideRequirement;
@@ -61,6 +62,7 @@ interface RideDetailsViewProps {
   onBack: () => void;
   onRefreshAll: () => Promise<void>;
   onRepeatRide?: (rideId: string) => void;
+  onAcceptRide?: (ride: RideRequirement) => Promise<void>;
   onOfferAccepted?: (ride: RideRequirement, offer: VehicleOffer) => void;
 }
 
@@ -86,6 +88,7 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
   onBack,
   onRefreshAll,
   onRepeatRide,
+  onAcceptRide,
   onOfferAccepted,
 }) => {
   const isPoster = ride.posterUid === currentUser.uid;
@@ -382,9 +385,19 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
           ride.mainPickupLocation
         )}/${encodeURIComponent(ride.finalDropLocation)}`;
 
+  const isDriverUser = currentUser.role === 'driver';
   const myExistingOffer = offers.find((o) => o.providerUid === currentUser.uid);
+  const canDirectAccept =
+    !isPoster &&
+    isDriverUser &&
+    ['open', 'Pending', 'offers_received'].includes(ride.status) &&
+    !ride.assignedProviderUid &&
+    !ride.acceptedOfferId &&
+    Boolean(onAcceptRide);
+  // Drivers never use the legacy "Offer Vehicle" flow — they always use "Slide to Accept"
   const canSubmitOffer =
     !isPoster &&
+    !isDriverUser &&
     ['open', 'offers_received'].includes(ride.status) &&
     (!myExistingOffer || myExistingOffer.status === 'Withdrawn');
 
@@ -959,8 +972,35 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
         </motion.section>
       )}
 
-      {/* Bottom Action: Offer Your Vehicle */}
-      {canSubmitOffer && (
+      {/* Bottom Action: Instant Slide to Accept (Drivers) or Legacy Offer (Non-drivers) */}
+      {canDirectAccept && onAcceptRide ? (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="surface-card rounded-2xl p-4 sm:p-5 space-y-3 border-emerald-200 bg-gradient-to-r from-emerald-50/60 via-white to-sky-50/40"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base sm:text-lg font-bold text-[#0F172A]">
+                Ready to take this ride?
+              </h3>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Slide left to right to accept instantly — no waiting for manual approval.
+              </p>
+            </div>
+            <span className="font-black font-mono-num text-xl text-emerald-700">
+              ₹{ride.expectedPaymentAmount.toLocaleString()}
+            </span>
+          </div>
+          <SlideToAcceptButton
+            label="Slide to Accept"
+            onAccept={async () => {
+              await onAcceptRide(ride);
+              onBack();
+            }}
+          />
+        </motion.div>
+      ) : canSubmitOffer ? (
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -983,7 +1023,7 @@ export const RideDetailsView: React.FC<RideDetailsViewProps> = ({
             Offer Your Vehicle
           </motion.button>
         </motion.div>
-      )}
+      ) : null}
 
       {/* Offer Vehicle Modal */}
       <AnimatePresence>

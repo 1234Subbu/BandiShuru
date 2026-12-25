@@ -173,6 +173,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [availableRides, setAvailableRides] = useState<RideRequirement[]>([]);
   const [myPostedRides, setMyPostedRides] = useState<RideRequirement[]>([]);
   const [ridesLoading, setRidesLoading] = useState(true);
+  const [highlightRideId, setHighlightRideId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const expiringRideIdsRef = useRef<Set<string>>(new Set());
   const locallyAcceptedRideIdsRef = useRef<Set<string>>(new Set());
@@ -624,18 +625,34 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     setAppBadgeCount(unreadNotifs);
   }, [unreadNotifs]);
 
-  // Handle deep links when user taps a Web Push notification (/?section=notifications, /?ride=<id>)
+  // Handle deep links when user taps a Web Push notification (/?section=notifications, /?section=overview&ride=<id>)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const rideParam = params.get('ride');
     const secParam = params.get('section');
     if (rideParam) {
-      void openRideById(rideParam);
+      if (currentUser.role === 'driver') {
+        // Route drivers directly to Available Rides & highlight the Slide-to-Accept card
+        // (never open the legacy RideDetailsView "Offer Vehicle" screen)
+        setSection('overview');
+        setDashboardBoardTab('available');
+        setHighlightRideId(rideParam);
+        if (window.location.search) {
+          window.history.replaceState(window.history.state, '', '/');
+        }
+      } else {
+        void openRideById(rideParam);
+      }
     } else if (secParam === 'notifications') {
       setSection('notifications');
     } else if (secParam === 'my_rides') {
       setSection('my_rides');
+    } else if (secParam === 'overview') {
+      setSection('overview');
+      if (currentUser.role === 'driver') {
+        setDashboardBoardTab('available');
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2134,6 +2151,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                     title="Available Rides"
                     onAcceptRide={handleDirectAcceptRide}
                     onAcceptError={(msg) => showToast(msg)}
+                    highlightRideId={highlightRideId}
+                    onHighlightConsumed={() => setHighlightRideId(null)}
                   />
                 )}
               </div>
@@ -2703,6 +2722,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   setSection('overview');
                 }}
                 onRepeatRide={canPostRide ? (id) => void handleRepeatRide(id) : undefined}
+                onAcceptRide={currentUser.role === 'driver' ? handleDirectAcceptRide : undefined}
                 onRefreshAll={refreshSecondaryData}
                 onOfferAccepted={(acceptedRide, acceptedOffer) => {
                   setCelebration({
