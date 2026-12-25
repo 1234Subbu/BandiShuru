@@ -454,10 +454,14 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin() && isValidId(userId);
     }
 
-    // Users (PII isolated to owner or admin; role & coins_balance are server/admin-only)
+    // Users (PII isolated to owner or admin; supervisors can read basic driver records strictly to target On-Duty push alerts)
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(userId) && (
+        isOwner(userId) ||
+        isAdmin() ||
+        (isSupervisor() && existing().role == 'driver')
+      );
+      allow list: if isAdmin() || (isSupervisor() && existing().role == 'driver');
       allow create: if isValidId(userId)
         && isValidUser(incoming())
         && incoming().createdAt == request.time

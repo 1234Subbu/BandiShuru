@@ -88,6 +88,8 @@ export default async function handler(req, res) {
     url,
     tag,
     unreadCount,
+    isNewRide,
+    requireInteraction,
     subscriptions = [],
   } = req.body || {};
 
@@ -221,16 +223,30 @@ export default async function handler(req, res) {
     });
   }
 
+  const newRideFlag =
+    Boolean(isNewRide) ||
+    (typeof tag === 'string' && tag.startsWith('new-ride-')) ||
+    /new ride available/i.test(title || '');
+
   const payload = JSON.stringify({
     title: title || 'BandiShuru',
     body: body || 'You have a new ride update.',
     url: url || '/?section=notifications',
     tag: tag || 'bandishuru-alert',
     unreadCount: typeof unreadCount === 'number' ? unreadCount : 1,
+    isNewRide: newRideFlag,
+    requireInteraction: Boolean(requireInteraction || newRideFlag),
   });
 
+  const pushOptions = {
+    urgency: 'high',
+    TTL: 300,
+  };
+
   const results = await Promise.allSettled(
-    uniqueTargets.map((entry) => webpush.sendNotification(entry.subscription, payload))
+    uniqueTargets.map((entry) =>
+      webpush.sendNotification(entry.subscription, payload, pushOptions)
+    )
   );
 
   let sent = 0;

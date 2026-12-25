@@ -22,6 +22,8 @@ export interface PushPayload {
   excludeUids?: string[];
   targetRole?: 'driver' | 'supervisor' | 'all';
   subscriptions?: Record<string, unknown>[];
+  isNewRide?: boolean;
+  requireInteraction?: boolean;
 }
 
 export interface PushSendResult {
@@ -151,6 +153,26 @@ async function resolveTargetPushSubscriptions(
       const offlineDriverUids = new Set<string>();
 
       if (driverOnly) {
+        // Strictly check users collection for role === 'driver' and is_online !== false
+        let driverProfileFilterActive = false;
+        const allowedOnlineDriverUids = new Set<string>();
+        try {
+          const usersSnap = await getDocs(
+            query(collection(db, 'users'), where('role', '==', 'driver'), limit(200))
+          );
+          driverProfileFilterActive = true;
+          usersSnap.forEach((d) => {
+            const u = d.data() || {};
+            if (u.is_online !== false) {
+              allowedOnlineDriverUids.add(d.id);
+            } else {
+              offlineDriverUids.add(d.id);
+            }
+          });
+        } catch {
+          // Graceful fallback to agencies duty check + subscription title tag if rules aren't republished yet
+        }
+
         try {
           const dutySnap = await getDocs(
             query(
@@ -168,6 +190,27 @@ async function resolveTargetPushSubscriptions(
         } catch {
           // Proceed with push lookup even if duty index read fails
         }
+
+        const subSnap = await getDocs(
+          query(
+            collection(db, 'notifications'),
+            where('category', '==', 'push_subscription'),
+            limit(200)
+          )
+        );
+        subSnap.forEach((d) => {
+          const data = d.data() || {};
+          const recUid = String(data.recipientUid || '');
+          if (!recUid || excludeSet.has(recUid)) return;
+          if (targetUidSet.size > 0 && !targetUidSet.has(recUid)) return;
+          if (offlineDriverUids.has(recUid)) return;
+          if (driverProfileFilterActive && !allowedOnlineDriverUids.has(recUid)) return;
+          if (typeof data.title === 'string' && /supervisor|admin|offline/i.test(data.title)) {
+            return;
+          }
+          pushUnique(parseSubscriptionString(data.message));
+        });
+        return results;
       }
 
       const subSnap = await getDocs(
@@ -182,12 +225,6 @@ async function resolveTargetPushSubscriptions(
         const recUid = String(data.recipientUid || '');
         if (!recUid || excludeSet.has(recUid)) return;
         if (targetUidSet.size > 0 && !targetUidSet.has(recUid)) return;
-        if (driverOnly) {
-          if (offlineDriverUids.has(recUid)) return;
-          if (typeof data.title === 'string' && /supervisor|admin|offline/i.test(data.title)) {
-            return;
-          }
-        }
         pushUnique(parseSubscriptionString(data.message));
       });
     }
@@ -284,12 +321,15 @@ export async function triggerBackgroundPush(payload: PushPayload): Promise<PushS
       recipientUids: payload.recipientUids,
       excludeUids: payload.excludeUids,
       targetRole: payload.targetRole,
+      isNewRide: Boolean(payload.isNewRide),
+      requireInteraction: Boolean(payload.requireInteraction || payload.isNewRide),
       subscriptions,
     };
 
     const res = await fetch('/api/send-push', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
       body: JSON.stringify(body),
     });
     const data = (await res.json().catch(() => ({}))) as PushSendResult;

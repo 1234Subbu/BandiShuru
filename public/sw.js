@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bandishuru-shell-v4';
+const CACHE_NAME = 'bandishuru-shell-v5';
 const SHELL_ASSETS = ['/', '/index.html', '/manifest.json', '/icon-192.png', '/icon-512.png', '/badge-96.png'];
 
 self.addEventListener('install', (event) => {
@@ -75,14 +75,23 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const isNewRide =
+    Boolean(payload.isNewRide) ||
+    (typeof payload.tag === 'string' && payload.tag.startsWith('new-ride-')) ||
+    /new ride available/i.test(payload.title || '');
+
   const notificationOptions = {
     body: payload.body,
     icon: '/icon-192.png',
     badge: '/badge-96.png',
     tag: payload.tag || 'bandishuru-alert',
     renotify: true,
-    vibrate: [200, 100, 200],
-    data: { url: payload.url || '/?section=notifications' },
+    requireInteraction: isNewRide || Boolean(payload.requireInteraction),
+    vibrate: isNewRide ? [300, 150, 300, 150, 400] : [200, 100, 200],
+    actions: isNewRide
+      ? [{ action: 'open_ride', title: '🚖 View & Accept Ride' }]
+      : [],
+    data: { url: payload.url || (isNewRide ? '/?section=overview' : '/?section=notifications') },
     silent: false,
   };
 

@@ -21,6 +21,7 @@ import {
   encodeCoinMeta,
   encodeReferralMeta,
   extractEscortInfo,
+  formatCutoffTimeLabel,
   generateReferralCode,
   getRideExpirationCutoff,
   isRideExpiredByTime,
@@ -939,13 +940,24 @@ export async function createRideRequirement(input: {
 
     await batch.commit();
 
+    const escortInfo = extractEscortInfo(input.specialInstructions, input.paymentNotes);
+    const cutoffInfo = getRideExpirationCutoff(ridePayload as unknown as RideRequirement);
+    const earliestTimeText =
+      cutoffInfo.earliestTimeLabel || formatCutoffTimeLabel(input.reportingTime) || input.reportingTime;
+    const fareLabel = `₹${input.expectedPaymentAmount}${
+      escortInfo.escortAmount > 0 ? ` + ₹${escortInfo.escortAmount} Escort` : ''
+    }`;
+
     void triggerBackgroundPush({
-      title: `New Ride Posted · ${input.mainPickupLocation.trim()} → ${input.finalDropLocation.trim()}`,
-      body: `${input.vehicleType} · ${input.travelDate} ${input.reportingTime} · ₹${input.expectedPaymentAmount}`,
-      url: '/?section=overview',
-      tag: `ride-new-${rideId}`,
+      title: `🚖 New Ride Available! ${fareLabel}`,
+      body: `${input.mainPickupLocation.trim()} → ${input.finalDropLocation.trim()} • ${input.travelDate} at ${earliestTimeText} • Tap to Slide & Accept!`,
+      url: `/?section=overview&ride=${encodeURIComponent(rideId)}`,
+      tag: `new-ride-${rideId}`,
       targetRole: 'driver',
       excludeUids: [input.poster.uid],
+      isNewRide: true,
+      requireInteraction: true,
+      unreadCount: 1,
     });
 
     await logActivity({
