@@ -198,7 +198,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [postRidePrefill, setPostRidePrefill] = useState<PostRidePrefill | null>(null);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [pushPerm, setPushPerm] = useState(() => getPushPermissionState());
-  const [pushPromptDismissed, setPushPromptDismissed] = useState(false);
+  const [pushSubSynced, setPushSubSynced] = useState(false);
+  const autoPromptedPushRef = useRef<string | null>(null);
   const [isDriverOnline, setIsDriverOnline] = useState(true);
   const isDriverOnlineRef = useRef(true);
   isDriverOnlineRef.current = isDriverOnline;
@@ -578,6 +579,43 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     if (currentUser.role === 'driver') {
       void getDriverDutyStatus(currentUser.uid).then((online) => setIsDriverOnline(online));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser.uid]);
+
+  // Automatic Push Permission & Background Subscription Sync on Login / App Open
+  useEffect(() => {
+    const state = getPushPermissionState();
+    setPushPerm(state);
+    if (state === 'unsupported' || state === 'denied') return;
+
+    const runSync = async () => {
+      try {
+        const res = await subscribeUserToPush(currentUser, savePushSubscription, {
+          forceResubscribe: false,
+        });
+        const nextState = getPushPermissionState();
+        setPushPerm(nextState);
+        if (res.status === 'subscribed') {
+          setPushSubSynced(true);
+        }
+      } catch {
+        // Silent failure in restricted browsers; banner remains visible
+      }
+    };
+
+    if (state === 'granted') {
+      // Silently keep the push subscription token fresh in Firestore on every app load/login
+      void runSync();
+      return;
+    }
+
+    // state === 'default': auto-prompt once 1.5s after dashboard load
+    if (autoPromptedPushRef.current === currentUser.uid) return;
+    autoPromptedPushRef.current = currentUser.uid;
+    const timer = window.setTimeout(() => {
+      void runSync();
+    }, 1500);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser.uid]);
 
@@ -1759,47 +1797,55 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
       {/* Main Content Viewport */}
       <main className="flex-1 w-full max-w-[1320px] mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-5 pb-20 sm:pb-8">
-        {/* Subtle Dismissible Enable Push Alerts Banner */}
+        {/* Prominent Push Alerts Banner (zero menu hunting until enabled) */}
         <AnimatePresence>
-          {pushPerm === 'default' && !pushPromptDismissed && (
+          {pushPerm === 'denied' ? (
             <motion.div
+              key="push-denied-banner"
               initial={{ opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.18 }}
-              className="mb-3 rounded-xl px-3.5 py-2.5 bg-amber-50 border border-amber-200 flex items-center justify-between gap-2.5"
+              className="mb-3 rounded-xl px-3.5 py-2.5 bg-red-50 border border-red-200 text-red-900"
             >
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-amber-900 truncate">
-                  🔔 Enable Push Alerts
-                </p>
-                <p className="text-[11px] text-amber-800/90 truncate">
-                  Get lock-screen ride updates with sound even when closed.
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await subscribeUserToPush(currentUser, savePushSubscription);
-                    setPushPerm(getPushPermissionState());
-                    showToast(res.message);
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-[#0A192F] hover:bg-[#133563] text-white text-xs font-bold whitespace-nowrap"
-                >
-                  Enable
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPushPromptDismissed(true)}
-                  aria-label="Dismiss push prompt"
-                  className="p-1 text-amber-700 hover:text-amber-900 rounded-lg"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+              <p className="text-xs font-semibold leading-snug">
+                Notifications are blocked in browser settings — tap the 🔒 icon in the address bar →
+                Permissions → Allow Notifications.
+              </p>
             </motion.div>
-          )}
+          ) : pushPerm !== 'unsupported' && (pushPerm !== 'granted' || !pushSubSynced) ? (
+            <motion.div
+              key="push-enable-banner"
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.18 }}
+              className="mb-3 rounded-xl px-3.5 py-2.5 bg-gradient-to-r from-amber-50 via-amber-50 to-emerald-50 border border-amber-300/90 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 shadow-xs"
+            >
+              <p className="text-xs sm:text-sm font-bold text-[#0A192F] leading-snug">
+                {currentUser.role === 'driver'
+                  ? '🔔 Turn on Ride Alerts so you never miss instant corporate trips!'
+                  : '🔔 Turn on Alerts to get notified the second a driver accepts your ride!'}
+              </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await subscribeUserToPush(currentUser, savePushSubscription, {
+                    forceResubscribe: true,
+                  });
+                  const nextPerm = getPushPermissionState();
+                  setPushPerm(nextPerm);
+                  if (res.status === 'subscribed') {
+                    setPushSubSynced(true);
+                  }
+                  showToast(res.message);
+                }}
+                className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold whitespace-nowrap shadow-xs shrink-0"
+              >
+                Allow Alerts
+              </button>
+            </motion.div>
+          ) : null}
         </AnimatePresence>
 
         {/* Subtle Dismissible PWA Install Banner */}

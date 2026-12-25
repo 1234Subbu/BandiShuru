@@ -245,9 +245,20 @@ async function resolveTargetPushSubscriptions(
   return results;
 }
 
+function keysMatch(a: ArrayBuffer | null | undefined, b: Uint8Array): boolean {
+  if (!a) return false;
+  const bytesA = new Uint8Array(a);
+  if (bytesA.length !== b.length) return false;
+  for (let i = 0; i < bytesA.length; i += 1) {
+    if (bytesA[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export async function subscribeUserToPush(
   user: AppUser,
-  saveSubscription: (user: AppUser, subscriptionJson: Record<string, unknown>) => Promise<void>
+  saveSubscription: (user: AppUser, subscriptionJson: Record<string, unknown>) => Promise<void>,
+  options?: { forceResubscribe?: boolean }
 ): Promise<{
   status: 'subscribed' | 'granted_no_vapid' | 'denied' | 'unsupported';
   message: string;
@@ -259,7 +270,12 @@ export async function subscribeUserToPush(
     };
   }
 
-  const permission = await Notification.requestPermission();
+  const permission =
+    Notification.permission === 'granted'
+      ? 'granted'
+      : Notification.permission === 'denied'
+      ? 'denied'
+      : await Notification.requestPermission();
   if (permission !== 'granted') {
     return {
       status: 'denied',
@@ -291,18 +307,29 @@ export async function subscribeUserToPush(
   try {
     const registration = await navigator.serviceWorker.register('/sw.js');
     await navigator.serviceWorker.ready;
+    const appServerKey = urlBase64ToUint8Array(vapidKey.trim());
     const oldSub = await registration.pushManager.getSubscription();
-    if (oldSub) {
-      await oldSub.unsubscribe().catch(() => undefined);
+    const shouldResubscribe =
+      Boolean(options?.forceResubscribe) ||
+      !oldSub ||
+      !keysMatch(oldSub.options?.applicationServerKey, appServerKey);
+
+    let sub = oldSub;
+    if (shouldResubscribe) {
+      if (oldSub) {
+        await oldSub.unsubscribe().catch(() => undefined);
+      }
+      sub = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appServerKey as unknown as BufferSource,
+      });
     }
-    const sub = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(vapidKey.trim()) as unknown as BufferSource,
-    });
-    await saveSubscription(user, sub.toJSON() as unknown as Record<string, unknown>);
+    if (sub) {
+      await saveSubscription(user, sub.toJSON() as unknown as Record<string, unknown>);
+    }
     return {
       status: 'subscribed',
-      message: 'Push alerts enabled with a fresh subscription! You will receive lock-screen notifications.',
+      message: 'Push alerts enabled! You will receive lock-screen notifications.',
     };
   } catch (err) {
     console.warn('Push subscription failed:', err);
