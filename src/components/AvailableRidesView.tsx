@@ -93,20 +93,23 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
 }) => {
   const [page, setPage] = useState(1);
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
+  const [takenRideIds, setTakenRideIds] = useState<Set<string>>(() => new Set());
   const cardRefs = useRef<Record<string, HTMLElement | null>>({});
 
   const filteredRides = useMemo(() => {
     const nowMs = Date.now();
     const list = onlyMine
       ? rides.filter((r) => r.posterUid === currentUid)
-      : rides.filter((r) => !isRideExpiredByTime(r, nowMs));
+      : rides.filter(
+          (r) => !takenRideIds.has(r.id) && !isRideExpiredByTime(r, nowMs)
+        );
 
     return [...list].sort((a, b) => {
       const ta = (a.createdAt as { seconds?: number })?.seconds ?? 0;
       const tb = (b.createdAt as { seconds?: number })?.seconds ?? 0;
       return tb - ta;
     });
-  }, [rides, onlyMine, currentUid]);
+  }, [rides, onlyMine, currentUid, takenRideIds]);
 
   // Auto-jump to the right page and smoothly scroll to a notification-targeted ride card
   useEffect(() => {
@@ -358,7 +361,19 @@ export const AvailableRidesView: React.FC<AvailableRidesViewProps> = ({
                                 msg = err.message;
                               }
                             }
-                            setCardErrors((prev) => ({ ...prev, [ride.id]: msg }));
+                            const isTakenConflict =
+                              /accepted by another driver|already been approved|already assigned|already expired|no longer exists|aborted|failed-precondition/i.test(
+                                msg
+                              );
+                            if (isTakenConflict) {
+                              setTakenRideIds((prev) => {
+                                const next = new Set(prev);
+                                next.add(ride.id);
+                                return next;
+                              });
+                            } else {
+                              setCardErrors((prev) => ({ ...prev, [ride.id]: msg }));
+                            }
                             onAcceptError?.(msg);
                             throw err;
                           }

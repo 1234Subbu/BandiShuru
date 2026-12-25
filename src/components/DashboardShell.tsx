@@ -177,6 +177,9 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const expiringRideIdsRef = useRef<Set<string>>(new Set());
   const locallyAcceptedRideIdsRef = useRef<Set<string>>(new Set());
+  const [dismissedOrTakenRideIds, setDismissedOrTakenRideIds] = useState<Set<string>>(
+    () => new Set()
+  );
 
   const [myVehicles, setMyVehicles] = useState<Vehicle[]>([]);
   const [receivedOffers, setReceivedOffers] = useState<VehicleOffer[]>([]);
@@ -431,6 +434,13 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
           setRidesLoading(false);
         },
         (removedRides) => {
+          if (removedRides.length > 0) {
+            setDismissedOrTakenRideIds((prev) => {
+              const next = new Set(prev);
+              removedRides.forEach((r) => next.add(r.id));
+              return next;
+            });
+          }
           const otherDriverTaken = removedRides.find(
             (r) =>
               !locallyAcceptedRideIdsRef.current.has(r.id) &&
@@ -702,7 +712,11 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   }, [availableRides, myPostedRides, nowMs]);
 
   const liveAvailableRides = availableRides.filter(
-    (r) => !isRideExpiredByTime(r, nowMs) && !r.assignedProviderUid && !r.acceptedOfferId
+    (r) =>
+      !dismissedOrTakenRideIds.has(r.id) &&
+      !isRideExpiredByTime(r, nowMs) &&
+      !r.assignedProviderUid &&
+      !r.acceptedOfferId
   );
 
   const myPendingPostedRides = myPostedRides.filter(
@@ -887,6 +901,12 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       status: 'Trip Confirmed',
     };
 
+    if (dismissedOrTakenRideIds.has(ride.id)) {
+      const takenMsg = '⚠️ Sorry, this ride was just accepted by another driver.';
+      showToast(takenMsg);
+      throw new Error(takenMsg);
+    }
+
     // 1. Instant 0ms optimistic UI update: remove from Available Rides & show on Driver Dashboard immediately
     locallyAcceptedRideIdsRef.current.add(ride.id);
     setAssignedRidesById((prev) => ({ ...prev, [ride.id]: ride }));
@@ -918,6 +938,13 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       locallyAcceptedRideIdsRef.current.delete(ride.id);
       // Always remove the optimistic assigned trip on failure
       setTrips((prev) => prev.filter((t) => t.id !== optimisticTripId));
+      setAssignedRidesById((prev) => {
+        if (!prev[ride.id]) return prev;
+        const next = { ...prev };
+        delete next[ride.id];
+        return next;
+      });
+      setHighlightRideId((prev) => (prev === ride.id ? null : prev));
 
       let rawErrMsg = 'Could not accept this ride. Please try again.';
       if (err instanceof Error) {
@@ -929,13 +956,18 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         }
       }
       const isAlreadyClaimed =
-        rawErrMsg.includes('accepted by another driver') ||
-        rawErrMsg.includes('already been approved') ||
-        rawErrMsg.includes('already expired') ||
-        rawErrMsg.includes('no longer exists');
+        /accepted by another driver|already been approved|already assigned|already expired|no longer exists|aborted|failed-precondition/i.test(
+          rawErrMsg
+        );
 
       if (isAlreadyClaimed) {
-        // Keep the ride permanently removed from this driver's local feed
+        // Immediately hide the ride permanently from this driver's local feed
+        // (even if a stale snapshot arrives milliseconds later)
+        setDismissedOrTakenRideIds((prev) => {
+          const next = new Set(prev);
+          next.add(ride.id);
+          return next;
+        });
         setAvailableRides((prev) => prev.filter((r) => r.id !== ride.id));
       } else {
         // Transient/permission error: restore card so driver can retry once resolved
@@ -945,8 +977,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       }
 
       console.error('handleDirectAcceptRide failed:', err);
-      const errMsg = rawErrMsg.includes('accepted by another driver')
-        ? 'Sorry, this ride was just accepted by another driver.'
+      const errMsg = /accepted by another driver|already been approved|already assigned|aborted|failed-precondition/i.test(
+        rawErrMsg
+      )
+        ? '⚠️ Sorry, this ride was just accepted by another driver.'
         : rawErrMsg;
       showToast(errMsg);
       throw new Error(errMsg);

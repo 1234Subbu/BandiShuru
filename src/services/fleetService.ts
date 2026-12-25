@@ -1678,6 +1678,9 @@ export async function acceptRideDirectly(input: {
 
     const errCode = (error as { code?: string })?.code || '';
     const errMsg = error instanceof Error ? error.message : String(error);
+    if (errCode === 'aborted' || errCode === 'failed-precondition') {
+      throw new Error('Sorry, this ride was just accepted by another driver.');
+    }
     const isPermOrSchemaError =
       errCode === 'permission-denied' ||
       errMsg.toLowerCase().includes('missing or insufficient permissions');
