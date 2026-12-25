@@ -22,6 +22,7 @@ import {
   type VehicleType,
 } from '../types/fleet';
 import { createRideRequirement, type NewPassengerInput } from '../services/fleetService';
+import type { PushSendResult } from '../lib/webPush';
 
 export interface PrefillEmployee {
   name: string;
@@ -52,7 +53,7 @@ interface PostRideFormProps {
   prefill?: PostRidePrefill | null;
   onPrefillConsumed?: () => void;
   onViewAvailableRides?: () => void;
-  onSuccess: (created: RideRequirement) => void;
+  onSuccess: (created: RideRequirement, pushResult?: PushSendResult) => void;
   onCancel: () => void;
 }
 
@@ -407,6 +408,7 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
           ? ` · Escort Required: true · Escort Amount: ${Math.round(parsedEscortAmount)}`
           : '';
 
+      let latestPushResult: PushSendResult | undefined;
       const created = await createRideRequirement({
         poster: currentUser,
         startingCity: resolvedStartingCity,
@@ -443,8 +445,11 @@ export const PostRideForm: React.FC<PostRideFormProps> = ({
                 dropLocation: finalDropLocation.trim(),
               }
         ),
+        onPushResult: (res) => {
+          latestPushResult = res;
+        },
       });
-      onSuccess(created);
+      onSuccess(created, latestPushResult);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to publish ride requirement.');
     } finally {

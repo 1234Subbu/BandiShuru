@@ -2156,8 +2156,22 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 prefill={postRidePrefill}
                 onPrefillConsumed={() => setPostRidePrefill(null)}
                 onViewAvailableRides={!isSupervisor ? () => setSection('overview') : undefined}
-                onSuccess={async (created) => {
-                  showToast('Ride published! Drivers on duty have been alerted.');
+                onSuccess={async (created, pushResult) => {
+                  if (pushResult && pushResult.sent > 0) {
+                    showToast(
+                      `🚖 Ride posted! Instant alert sent to ${pushResult.sent} On-Duty driver${
+                        pushResult.sent === 1 ? '' : 's'
+                      }.`
+                    );
+                  } else {
+                    const detail =
+                      pushResult?.errorDetail || pushResult?.error || pushResult?.reason || '';
+                    showToast(
+                      `⚠️ Ride posted, but 0 On-Duty drivers have Push Alerts enabled (ask drivers to tap 'Enable Push Alerts').${
+                        detail ? ` [${detail}]` : ''
+                      }`
+                    );
+                  }
                   setCelebration({
                     variant: 'ride_posted',
                     rideCode: created.rideCode,

@@ -55,7 +55,7 @@ import {
   VerificationStatus,
 } from '../types/fleet';
 import { DEFAULT_BRAND_CONFIG, type BrandConfig } from '../config/brand';
-import { triggerBackgroundPush } from '../lib/webPush';
+import { triggerBackgroundPush, type PushSendResult } from '../lib/webPush';
 
 export function makeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -834,6 +834,7 @@ export async function createRideRequirement(input: {
   paymentResponsibility?: string;
   consentConfirmed: boolean;
   passengers: NewPassengerInput[];
+  onPushResult?: (result: PushSendResult) => void;
 }): Promise<RideRequirement> {
   const rideId = makeId('ride');
   const rideCode = `BS-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -948,7 +949,7 @@ export async function createRideRequirement(input: {
       escortInfo.escortAmount > 0 ? ` + ₹${escortInfo.escortAmount} Escort` : ''
     }`;
 
-    void triggerBackgroundPush({
+    const pushPromise = triggerBackgroundPush({
       title: `🚖 New Ride Available! ${fareLabel}`,
       body: `${input.mainPickupLocation.trim()} → ${input.finalDropLocation.trim()} • ${input.travelDate} at ${earliestTimeText} • Tap to Slide & Accept!`,
       url: `/?section=overview&ride=${encodeURIComponent(rideId)}`,
@@ -959,6 +960,30 @@ export async function createRideRequirement(input: {
       requireInteraction: true,
       unreadCount: 1,
     });
+
+    const pushTimeout = new Promise<PushSendResult>((resolve) => {
+      window.setTimeout(
+        () =>
+          resolve({
+            sent: 0,
+            failed: 0,
+            cleanedUp: 0,
+            skipped: true,
+            reason: 'Push alert timed out after 4s (delivery may still finish in background).',
+          }),
+        4000
+      );
+    });
+
+    const pushResult = await Promise.race([pushPromise, pushTimeout]).catch(
+      (err): PushSendResult => ({
+        sent: 0,
+        failed: 0,
+        cleanedUp: 0,
+        error: err instanceof Error ? err.message : 'Push alert failed.',
+      })
+    );
+    input.onPushResult?.(pushResult);
 
     await logActivity({
       actorUid: input.poster.uid,
@@ -2292,7 +2317,7 @@ export async function savePushSubscription(
   const docId = `pushsub_${user.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40)}`;
   await setDoc(doc(db, 'notifications', docId), {
     recipientUid: user.uid,
-    title: `Push Subscription · ${user.role}`.slice(0, 140),
+    title: `Push Subscription · ROLE:${user.role}`.slice(0, 140),
     message: serialized,
     category: 'push_subscription',
     relatedRideId: user.uid,

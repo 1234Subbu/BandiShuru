@@ -153,26 +153,9 @@ async function resolveTargetPushSubscriptions(
       const offlineDriverUids = new Set<string>();
 
       if (driverOnly) {
-        // Strictly check users collection for role === 'driver' and is_online !== false
-        let driverProfileFilterActive = false;
-        const allowedOnlineDriverUids = new Set<string>();
-        try {
-          const usersSnap = await getDocs(
-            query(collection(db, 'users'), where('role', '==', 'driver'), limit(200))
-          );
-          driverProfileFilterActive = true;
-          usersSnap.forEach((d) => {
-            const u = d.data() || {};
-            if (u.is_online !== false) {
-              allowedOnlineDriverUids.add(d.id);
-            } else {
-              offlineDriverUids.add(d.id);
-            }
-          });
-        } catch {
-          // Graceful fallback to agencies duty check + subscription title tag if rules aren't republished yet
-        }
-
+        // 1. Primary source: notifications where category == 'push_subscription'
+        // (readable by all authenticated users, never blocked by users query restrictions)
+        const offlineDriverUids = new Set<string>();
         try {
           const dutySnap = await getDocs(
             query(
@@ -188,7 +171,26 @@ async function resolveTargetPushSubscriptions(
             }
           });
         } catch {
-          // Proceed with push lookup even if duty index read fails
+          // Non-fatal: continue resolving push subscriptions
+        }
+
+        // 2. Optional enrichment from users collection to also catch is_online === false
+        // NEVER returns empty if users query hits permission-denied or missing index.
+        const driverRoleFromUsers = new Map<string, boolean>();
+        try {
+          const usersSnap = await getDocs(
+            query(collection(db, 'users'), where('role', '==', 'driver'), limit(200))
+          );
+          usersSnap.forEach((d) => {
+            const u = d.data() || {};
+            const isOnline = u.is_online !== false;
+            driverRoleFromUsers.set(d.id, isOnline);
+            if (!isOnline) {
+              offlineDriverUids.add(d.id);
+            }
+          });
+        } catch {
+          // Graceful fallback: rely on ROLE:driver / driver title tag + DUTY:OFFLINE exclusion
         }
 
         const subSnap = await getDocs(
@@ -204,8 +206,16 @@ async function resolveTargetPushSubscriptions(
           if (!recUid || excludeSet.has(recUid)) return;
           if (targetUidSet.size > 0 && !targetUidSet.has(recUid)) return;
           if (offlineDriverUids.has(recUid)) return;
-          if (driverProfileFilterActive && !allowedOnlineDriverUids.has(recUid)) return;
-          if (typeof data.title === 'string' && /supervisor|admin|offline/i.test(data.title)) {
+
+          const titleStr = typeof data.title === 'string' ? data.title : '';
+          // Strictly exclude supervisors, admins, and offline markers
+          if (/ROLE:(supervisor|admin)|supervisor|admin|offline/i.test(titleStr)) {
+            return;
+          }
+          // Match explicit ROLE:driver tag, legacy "Push Subscription · driver", or verified users.role == 'driver'
+          const taggedDriver = /ROLE:driver|\bdriver\b/i.test(titleStr);
+          const verifiedDriverOnline = driverRoleFromUsers.get(recUid) === true;
+          if (!taggedDriver && !verifiedDriverOnline) {
             return;
           }
           pushUnique(parseSubscriptionString(data.message));
